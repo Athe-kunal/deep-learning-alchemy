@@ -56,7 +56,16 @@ class WarmupStableDecayScheduler(_LRScheduler):
 
 
 class ConstantScheduler(_LRScheduler):
+    """Linear warmup, then a flat learning rate (no decay)."""
+
+    def __init__(self, optimizer, warmup_steps=0):
+        self.warmup_steps = warmup_steps
+        super().__init__(optimizer)
+
     def get_lr(self):
+        step = self.last_epoch
+        if step < self.warmup_steps:
+            return [base_lr * (step / self.warmup_steps) for base_lr in self.base_lrs]
         return list(self.base_lrs)
 
 
@@ -74,7 +83,7 @@ def build_scheduler(optimizer, lr_schedule, warmup_steps, total_steps):
             total_steps=total_steps,
         )
     if lr_schedule in ["constant", "const", "flat"]:
-        return ConstantScheduler(optimizer)
+        return ConstantScheduler(optimizer, warmup_steps=warmup_steps)
     if lr_schedule.startswith("wsd"):
         decay_fraction = float(lr_schedule[3:])
         return WarmupStableDecayScheduler(
