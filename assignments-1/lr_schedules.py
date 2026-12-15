@@ -1,3 +1,5 @@
+import math
+
 import torch
 from torch.optim.lr_scheduler import _LRScheduler
 
@@ -36,7 +38,15 @@ class WarmupLinearDecayScheduler(_LRScheduler):
 
 
 class WarmupStableDecayScheduler(_LRScheduler):
-    def __init__(self, optimizer, warmup_steps, total_steps, decay_fraction, min_lr=0.0):
+    """Warmup, flat at the peak, then decay over the last `decay_fraction` of steps.
+
+    decay="linear" ramps straight down; decay="cos" follows a half cosine.
+    """
+
+    def __init__(self, optimizer, warmup_steps, total_steps, decay_fraction, min_lr=0.0, decay="linear"):
+        if decay not in ("linear", "cos"):
+            raise ValueError(f"Unknown WSD decay shape: {decay}")
+        self.decay = decay
         self.warmup_steps = warmup_steps
         self.total_steps = total_steps
         self.decay_steps = int(total_steps * decay_fraction)
@@ -52,7 +62,11 @@ class WarmupStableDecayScheduler(_LRScheduler):
             return list(self.base_lrs)
         progress = (step - self.stable_end) / max(1, self.decay_steps)
         progress = min(1.0, max(0.0, progress))
-        return [self.min_lr + (base_lr - self.min_lr) * (1 - progress) for base_lr in self.base_lrs]
+        if self.decay == "cos":
+            factor = 0.5 * (1 + math.cos(math.pi * progress))
+        else:
+            factor = 1 - progress
+        return [self.min_lr + (base_lr - self.min_lr) * factor for base_lr in self.base_lrs]
 
 
 class ConstantScheduler(_LRScheduler):
@@ -85,12 +99,17 @@ def build_scheduler(optimizer, lr_schedule, warmup_steps, total_steps):
     if lr_schedule in ["constant", "const", "flat"]:
         return ConstantScheduler(optimizer, warmup_steps=warmup_steps)
     if lr_schedule.startswith("wsd"):
-        decay_fraction = float(lr_schedule[3:])
+        # "wsd0.2" -> linear decay over the last 20%; "wsdcos0.2" -> cosine decay.
+        rest = lr_schedule[3:]
+        decay = "cos" if rest.startswith("cos") else "linear"
+        if decay == "cos":
+            rest = rest[3:]
         return WarmupStableDecayScheduler(
             optimizer,
             warmup_steps=warmup_steps,
             total_steps=total_steps,
-            decay_fraction=decay_fraction,
+            decay_fraction=float(rest),
+            decay=decay,
         )
     raise ValueError(f"Unknown lr_schedule: {lr_schedule}")
 
