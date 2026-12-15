@@ -5,7 +5,6 @@ __pycache__/
 cache/
 ckpts/
 data/
-plots/
 temp_scripts/
 slurmjobs/
 

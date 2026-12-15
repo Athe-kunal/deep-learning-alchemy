@@ -56,6 +56,18 @@ GROUP_TITLES = {
     "batch-size--lr-tuning-v1": "Batch size (lr 3e-2, ~93 warmup steps)",
     "batch-size-128-lr-tuning-v1": "Learning rate at bs 128",
     "constant-lr-warmup-v1": "Constant LR with 1% warmup (bs 64, lr 3e-3)",
+    "weight-decay-learning-rate-v1": "Weight decay and LR (bs 64, linear)",
+    "a-sweeps-v1": "(a) Weight decay and warmup sweeps (bs 64, lr 3e-3)",
+    "b-lr-bs-v1": "(b) LR x batch size",
+    "b-lr-wd-v1": "(b) LR x weight decay (bs 64)",
+    "b-lr-warmup-v1": "(b) LR x warmup (bs 64)",
+    "b-bs-warmup-v1": "(b) Batch size x warmup (bs 256, lr 6e-3)",
+    "b-bs-wd-v1": "(b) Batch size x weight decay (bs 256, lr 6e-3)",
+    "c-schedule-lr-v1": "(c) Schedule x LR (bs 64)",
+    "c-schedule-wd-v1": "(c) Schedule x weight decay (bs 64, lr 3e-3)",
+    "c-schedule-bs-v1": "(c) Schedule x batch size (bs 256, lr 6e-3)",
+    "c-schedule-warmup-v1": "(c) Schedule x warmup (cosine, 3%)",
+    "c-extra-knobs-v1": "(c) WSD decay, Adam beta2, grad clipping",
 }
 
 DEFAULTS = TrainConfig()
@@ -64,9 +76,13 @@ BASELINE = {
     "optim_lr": DEFAULTS.learning_rate,
     "lr_schedule": DEFAULTS.lr_schedule,
     "warmup_percent": DEFAULTS.warmup_percent,
+    "weight_decay": DEFAULTS.weight_decay,
 }
 # Fields that can differ between runs, in the order used to build labels.
-LABEL_FIELDS = ("optim_lr", "lr_schedule", "batch_size", "warmup_percent")
+LABEL_FIELDS = (
+    "optim_lr", "weight_decay", "lr_schedule", "batch_size", "warmup_percent",
+    "beta2", "grad_norm", "model_seed",
+)
 
 
 @dataclass
@@ -119,6 +135,14 @@ def format_field(key, value) -> str:
         return f"bs {value}"
     if key == "warmup_percent":
         return f"warmup {value:g}"
+    if key == "weight_decay":
+        return f"wd {value:g}"
+    if key == "beta2":
+        return f"beta2 {value:g}"
+    if key == "grad_norm":
+        return "no clip" if value is None else f"clip {value:g}"
+    if key == "model_seed":
+        return f"seed {value}"
     return f"{key} {value}"
 
 
@@ -246,7 +270,10 @@ def plot_group(ax, title, runs, baseline, y_limits):
             xs, ys,
             color=SERIES_COLORS[index % len(SERIES_COLORS)],
             linewidth=2.0,
-            linestyle=(0, (2, 1.5)) if run.status == "running" else "-",
+            # Past the 6th series, reuse the hue order with a dash-dot line so
+            # identity never depends on a repeated color alone.
+            linestyle=(0, (2, 1.5)) if run.status == "running"
+            else ((0, (6, 2, 1, 2)) if index >= len(SERIES_COLORS) else "-"),
             label=label,
             zorder=3,
         )

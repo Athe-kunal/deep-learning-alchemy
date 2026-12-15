@@ -107,14 +107,20 @@ regularization: it keeps `‖W‖` from growing without limit and so controls th
 effective step size. That makes the weight decay × learning rate interaction
 worth testing.
 
-## Summary of all runs so far (as of 2026-12-14)
+## Summary of all runs so far (as of 2026-12-15)
 
 Figure: `experiments/summary/plots/all_experiments.png`. Regenerate with
 `uv run python -m experiments.summary.plot_all_experiments`. All runs train
 d8 on the same 614M tokens. "Default" = bs 64, lr 3e-3, linear decay, 1%
-warmup (final val loss 2.926).
+warmup, weight decay 0.1 (final val loss 2.926).
 
-**Nothing has beaten the default recipe yet.**
+Interaction figure: `experiments/summary/plots/interactions.png`
+(`uv run python -m experiments.summary.plot_interactions`). It lays out every
+finished linear-schedule run by hyperparameter value instead of by experiment:
+loss vs LR per batch size, an LR × weight-decay grid with untried cells
+hatched, loss vs lr × wd, and weight RMS vs √(lr / wd).
+
+**Best so far: weight decay 0.2 at bs 64, lr 3e-3: 2.918 (−0.008 vs default).**
 
 ### Run-to-run noise
 
@@ -138,14 +144,19 @@ evidence. Each row is one pair, so these are rough guides.
 | wsd0.2, 20% warmup | 2.931 | +0.005 |
 | cosine | 2.934 | +0.008 |
 | wsd0.2, 1% warmup | 2.936 | +0.010 |
+| constant, 1% warmup | 3.097 | +0.171 |
 | constant, **no warmup** | 3.181 | +0.255 |
 
 - Any schedule that decays to zero lands within about 0.01 of linear. The wsd
   runs trail for most of training and catch up in the final 20% decay phase.
-- The constant run differs in two ways. `ConstantScheduler` used to ignore
-  `warmup_percent` and start at full LR on step 0, so +0.255 combines "no
-  decay" with "no warmup". The scheduler now applies warmup; the rerun
-  (`constant-lr-warmup-v1` in `p1_hyperparameters.py`) separates the two.
+- The first constant run differed in two ways: `ConstantScheduler` used to
+  ignore `warmup_percent` and start at full LR on step 0, so its +0.255
+  combined "no decay" with "no warmup". After fixing the scheduler, the rerun
+  with 1% warmup (`constant-lr-warmup-v1`) scored 3.097. So of the +0.255,
+  about **0.08 came from missing warmup and about 0.17 from not decaying**.
+- With warmup, the constant run tracks linear almost exactly until about
+  100M tokens. After that linear pulls ahead as its LR shrinks. Decay is
+  where most of the late-training gain comes from.
 
 ### Learning rate
 
@@ -154,24 +165,69 @@ evidence. Each row is one pair, so these are rough guides.
 | 1e-4 | 3.483 | |
 | 3e-4 | 3.147 | |
 | 1e-3 | 2.977 | |
-| 3e-3 | **2.926** | **2.952** |
+| 3e-3 | **2.926** | 2.952 |
+| 4e-3 | | **2.935** |
+| 5e-3 | | 2.936 |
+| 6e-3 | | 2.939 |
 | 1e-2 | 2.950 | 2.956 |
 | 3e-2 | 3.024 | 3.023 / 3.041 |
 | 1e-1 | | 3.089 |
 | 3e-1 | | 3.386 |
 
 The bs 64 values use 1% warmup. The bs 128 values use about 93 warmup steps,
-except lr 3e-3 (1% warmup). At bs 128 the best is between 3e-3 and 1e-2, close
-to the √(batch ratio) scaling rule for Adam (3e-3 × √2 ≈ 4.2e-3); try 4e-3–6e-3
-next. The bs 128 points come from different sweeps, so warmup isn't identical
-across them.
+except lr 3e-3 (1% warmup). The bs 128 points come from different sweeps, so
+warmup isn't identical across them.
+
+At bs 128 the best is **lr 4e-3 (2.935)**, matching the √(batch ratio) scaling
+rule for Adam (3e-3 × √2 ≈ 4.2e-3). The optimum is flat: 4e-3, 5e-3 and 6e-3
+are within 0.004, about the noise level. With the right LR, bs 128 is only
++0.009 behind bs 64 while taking half the optimizer steps (vs +0.025 at the
+untuned 3e-3). Half that remaining gap is within noise, so bs 128 at lr 4e-3 is
+a reasonable choice when step time matters.
+
+#### The √(batch) learning-rate scaling rule for Adam
+
+When the batch size is multiplied by *k*, multiply the learning rate by √*k*.
+From the best bs 64 learning rate (3e-3), doubling to bs 128 (k = 2) gives:
+
+    lr(bs 128) ≈ 3e-3 × √2 ≈ 3e-3 × 1.414 ≈ 4.2e-3
+
+**Why √k:**
+
+- A batch gradient is the true gradient plus sampling noise. The noise variance
+  falls like 1/B, so its standard deviation falls like 1/√B: doubling the batch
+  makes each gradient estimate about 1.41× less noisy.
+- Adam divides each update by a running estimate of the gradient's size, so
+  each step moves about `lr` per parameter regardless of the raw gradient size.
+- With a cleaner gradient you can take a √2 larger step and keep the same
+  random jitter per step. Modelling Adam as a noisy continuous process gives
+  exactly the √k factor (Malladi et al., 2022).
+
+**Compare plain SGD:** SGD's step scales with the raw gradient, and the usual
+rule there is linear: k× batch → k× learning rate (Goyal et al., 2017). For us
+that would predict 6e-3.
+
+| rule | predicted lr | measured loss at nearest lr |
+|---|---|---|
+| √k (Adam) | 4.2e-3 | 2.935 (at 4e-3) |
+| linear (SGD) | 6e-3 | 2.939 |
+
+The best run is at 4e-3, consistent with the √ rule. But 4e-3 and 6e-3 differ
+by only 0.004, which is within run-to-run noise, so this sweep supports the
+rule rather than proving it.
+
+**Where it stops working:** the rule assumes the batch is below the critical
+batch size, where more samples per step still meaningfully reduce noise. Past
+that point bigger batches just mean fewer steps and no LR rule recovers the
+loss, as seen at bs 512 and 1024. The bs 256 run at lr 6e-3 (3e-3 × √4) in
+the next-experiments list tests whether the rule holds one doubling further.
 
 ### Batch size (fixed 614M tokens, so larger batch = fewer steps)
 
 | batch | lr 3e-3, 1% warmup | lr 3e-2, ~93 warmup steps |
 |---|---|---|
 | 128 | **2.952** | 3.023 |
-| 256 | **3.017** | 3.074 |
+| 256 | 3.017 | 3.074 |
 | 512 | 3.273 | **3.244** |
 | 1024 | 4.439 | |
 
@@ -180,10 +236,73 @@ across them.
   collapsing to a few steps when it's a percentage).
 - Raising LR 10× to 3e-2 overshot at bs 128 and 256 and only helped slightly at
   512. The best LR per batch size is probably between the two columns.
+- **bs 256 at the √-scaled lr 6e-3 (~93 warmup steps): 2.962**, vs 3.017 at
+  3e-3 and 3.074 at 3e-2. The √ rule recovered most of the gap: bs 256 is now
+  +0.036 behind bs 64 instead of +0.091. The best LR rises with batch size
+  (bs 64: 3e-3, bs 128: 4e-3, bs 256: ≥6e-3), and the remaining gap grows
+  with batch size, so bs 256 is likely near or past the useful batch size
+  for 614M tokens.
+
+### Weight decay (`weight-decay-learning-rate-v1`, bs 64, linear)
+
+| wd | lr 3e-3 | final weight RMS | final activation RMS |
+|---|---|---|---|
+| 0.1 | 2.927 (mean of 3) | 0.089 | 2.58 |
+| **0.2** | **2.918** | 0.066 | 1.89 |
+| 0.3 | 2.920 | 0.058 | 1.66 |
+| 0.4 | 2.924 | 0.054 | 1.54 |
+
+The same tag also reran the wd 0.1 LR points (1e-3 to 3e-2). Those were
+exact repeats of `lr-tuning-v1`, which gives a noise estimate:
+
+| lr | lr-tuning-v1 | rerun | difference |
+|---|---|---|---|
+| 1e-3 | 2.9765 | 2.9767 | 0.0002 |
+| 3e-3 | 2.9261 | 2.9276 | 0.0015 |
+| 1e-2 | 2.9501 | 2.9509 | 0.0008 |
+| 3e-2 | 3.0245 | 3.0007 | **0.024** |
+
+What we learned:
+
+1. **More weight decay helps, a little: wd 0.2–0.3 beats 0.1 by about 0.008.**
+   That's 5× the spread of the three wd 0.1 repeats at this LR (0.0015), so it
+   is very likely real, though it's still one run per wd value. The curve is
+   flat between 0.2 and 0.3 and starts to turn up at 0.4.
+2. **Weight decay sets the size of the weights, as AdamW theory predicts.**
+   Each Adam step adds about `lr` of random-walk growth to each weight, and
+   decoupled decay removes `lr·wd·W`. They balance at ‖W‖ ∝ √(lr / wd). The
+   measured weight RMS follows this closely (panel D): doubling wd from 0.1 to
+   0.2 shrank it by 0.74× (predicted 0.71×), and raising lr 3.3× from 3e-3 to
+   1e-2 grew it by 1.95× (predicted 1.83×). Runs at lr 1e-4 and 3e-4 never get
+   there; they stay at the init norm (~0.042) because lr·wd·steps is too small.
+3. **Smaller weights → smaller activations, larger gradients.** The same scale
+   invariance as in the LR section: with pre-norm and QK-norm, the gradient
+   scales like 1/‖W‖, so gradient RMS rose from 2.2e-5 (wd 0.1) to 4.9e-5
+   (wd 0.4) while activations fell from 2.6 to 1.5.
+4. **Weight decay and LR interact, but are not interchangeable.** Because
+   the effective (angular) step is lr/‖W‖ ∝ √(lr·wd), raising wd speeds up
+   learning in the same direction as raising lr. Panel C tests whether only
+   the product matters: at similar lr × wd (~1e-3), wd 0.3 at lr 3e-3 gives
+   2.920 but lr 1e-2 at wd 0.1 gives 2.951. Getting the faster effective step
+   from wd is better than from lr: a larger raw lr also makes each step
+   noisier, while wd only shrinks the weights.
+5. **High-LR runs are noisy.** Repeats agree to within 0.002 up to lr 1e-2 but
+   differ by 0.024 at lr 3e-2 (and 0.018 at bs 128, lr 3e-2). Don't rank
+   configs by single runs at lr ≥ 3e-2.
+
+Caveat: weight decay was only varied at lr 3e-3, so this is a cross-shaped
+sweep, not a grid (panel B shows the gaps). Whether the best wd shifts with
+LR, and whether wd 0.2 also helps at bs 128, is untested.
 
 ### Next experiments
 
-1. bs 128 with lr 4e-3–6e-3.
-2. Constant LR with 1% warmup (queued) to isolate the effect of decay.
-3. Repeat the top few configs with a different `model_seed` to measure noise
+1. ~~bs 128 with lr 4e-3–6e-3~~ done: best 4e-3, 2.935.
+2. ~~Constant LR with 1% warmup~~ done: 3.097, so decay is worth ~0.17.
+3. ~~bs 256 at the √-scaled LR 6e-3~~ done: 2.962 (vs 3.017 at 3e-3).
+4. Fill in the LR × weight-decay grid around the optimum: lr {2e-3, 4e-3} ×
+   wd {0.2, 0.3}, to see whether the best wd moves with LR (the hatched
+   cells in panel B).
+5. Combine the two improvements: bs 128, lr 4e-3, wd 0.2.
+6. bs 256 at lr 8e-3–1e-2 to see whether its optimum is above 6e-3.
+7. Repeat the top few configs with a different `model_seed` to measure noise
    properly before reading anything into differences under about 0.01.
