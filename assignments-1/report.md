@@ -107,7 +107,7 @@ regularization: it keeps `‖W‖` from growing without limit and so controls th
 effective step size. That makes the weight decay × learning rate interaction
 worth testing.
 
-## Summary of all runs so far (as of 2026-12-15)
+## Summary of all runs so far (as of 2026-12-16)
 
 Figure: `experiments/summary/plots/all_experiments.png`. Regenerate with
 `uv run python -m experiments.summary.plot_all_experiments`. All runs train
@@ -116,11 +116,14 @@ warmup, weight decay 0.1 (final val loss 2.926).
 
 Interaction figure: `experiments/summary/plots/interactions.png`
 (`uv run python -m experiments.summary.plot_interactions`). It lays out every
-finished linear-schedule run by hyperparameter value instead of by experiment:
-loss vs LR per batch size, an LR × weight-decay grid with untried cells
-hatched, loss vs lr × wd, and weight RMS vs √(lr / wd).
+finished run by hyperparameter value instead of by experiment: (A) loss vs
+LR per batch size, (B) LR × weight decay, (C) LR × warmup, (D) schedule × LR,
+(E) schedule × weight decay, (F) loss vs lr × wd × steps. Untried grid cells
+are hatched.
 
-**Best so far: weight decay 0.2 at bs 64, lr 3e-3: 2.918 (−0.008 vs default).**
+**Best so far: lr 1e-2 with 9% warmup (bs 64, wd 0.1, linear): 2.915
+(−0.011 vs default).** Next: wd 0.2 at lr 3e-3 (2.918) and wsd0.4 (2.921).
+The assignment sweeps (parts a–c) are analyzed in their own section below.
 
 ### Run-to-run noise
 
@@ -271,7 +274,7 @@ What we learned:
 2. **Weight decay sets the size of the weights, as AdamW theory predicts.**
    Each Adam step adds about `lr` of random-walk growth to each weight, and
    decoupled decay removes `lr·wd·W`. They balance at ‖W‖ ∝ √(lr / wd). The
-   measured weight RMS follows this closely (panel D): doubling wd from 0.1 to
+   measured weight RMS follows this closely: doubling wd from 0.1 to
    0.2 shrank it by 0.74× (predicted 0.71×), and raising lr 3.3× from 3e-3 to
    1e-2 grew it by 1.95× (predicted 1.83×). Runs at lr 1e-4 and 3e-4 never get
    there; they stay at the init norm (~0.042) because lr·wd·steps is too small.
@@ -281,8 +284,8 @@ What we learned:
    (wd 0.4) while activations fell from 2.6 to 1.5.
 4. **Weight decay and LR interact, but are not interchangeable.** Because
    the effective (angular) step is lr/‖W‖ ∝ √(lr·wd), raising wd speeds up
-   learning in the same direction as raising lr. Panel C tests whether only
-   the product matters: at similar lr × wd (~1e-3), wd 0.3 at lr 3e-3 gives
+   learning in the same direction as raising lr. Does only the product
+   matter? At similar lr × wd (~1e-3), wd 0.3 at lr 3e-3 gives
    2.920 but lr 1e-2 at wd 0.1 gives 2.951. Getting the faster effective step
    from wd is better than from lr: a larger raw lr also makes each step
    noisier, while wd only shrinks the weights.
@@ -290,19 +293,186 @@ What we learned:
    differ by 0.024 at lr 3e-2 (and 0.018 at bs 128, lr 3e-2). Don't rank
    configs by single runs at lr ≥ 3e-2.
 
-Caveat: weight decay was only varied at lr 3e-3, so this is a cross-shaped
-sweep, not a grid (panel B shows the gaps). Whether the best wd shifts with
-LR, and whether wd 0.2 also helps at bs 128, is untested.
+Weight decay was only varied at lr 3e-3 here. The full LR × wd grid from
+part (b) below shows that the best wd does shift with LR.
+
+## Assignment sweeps: parts (a), (b), (c) (as of 2026-12-16)
+
+41 runs, tags `a-sweeps-v1`, `b-*-v1` and `c-*-v1`
+(`experiments/a1_basics/p1_hyperparameters.py`), combined with the earlier
+runs. Figure: `experiments/summary/plots/interactions.png`. All runs are
+single seeds. Repeats differ by ≤0.002 at lr ≤ 1e-2 but by up to 0.024 at
+lr 3e-2, so differences under ~0.005 are not conclusive.
+
+### (a) One hyperparameter at a time (×3 log steps around the default)
+
+| hyperparameter | values (loss) | ×3 below / above default | full range |
+|---|---|---|---|
+| learning rate | 3e-4 3.147, 1e-3 2.977, **3e-3 2.927**, 1e-2 2.950, 3e-2 3.013 | +0.050 / +0.024 | 0.22 |
+| batch size (fixed tokens, lr 3e-3) | **64 2.927**, 128 2.952, 256 3.017, 512 3.273, 1024 4.439 | — / +0.025 (×2) | 1.5 |
+| weight decay | 0.01 2.947, 0.033 2.940, 0.1 2.927, **0.2 2.918**, 0.3 2.920, 0.4 2.924, 1.0 2.962 | +0.013 / −0.007 | 0.044 |
+| warmup (% of steps) | 0.1% 2.997, 0.33% 2.941, 1% 2.927, 3% 2.927, **9% 2.922** | +0.014 / 0.000 | 0.075 |
+
+- **Valid ranges** (within ~0.05 of the best): LR 1e-3 to 1e-2; batch ≤ 128
+  at a fixed LR (≤ 256 once LR is re-tuned); weight decay 0.01 to 1.0 (all
+  within 0.045); warmup ≥ 0.33% (~30 steps).
+- **Shapes:** LR, batch size and weight decay are U-shaped on a log axis.
+  Warmup is a floor, not a U: too short hurts a lot (0.1% = 9 steps costs
+  +0.07), but from 1% to 9% it's flat or slightly better.
+- **What matters most:** batch size (at a fixed token budget, because it
+  sets the number of steps) and learning rate, then warmup (only when too
+  short), then weight decay.
+- **How I'd grid-search:** LR on a ×3 log grid first, because it is the most
+  sensitive and its optimum moves whenever anything else changes. Set warmup
+  generously (≥ 3%) instead of tuning it. Pick batch size for throughput
+  (≤ 128 here), then re-tune LR with the √ rule. Tune weight decay last,
+  together with LR, using the lr × wd × steps rule from (b).
+
+### (b) Hyperparameters that co-vary
+
+**LR × batch size** (panel A, wd 0.1, ~93 warmup steps):
+
+| bs | 3e-3 | 4e-3 | 5e-3 | 6e-3 | 1e-2 | 3e-2 | best LR | √ rule | gap to bs 64 |
+|---|---|---|---|---|---|---|---|---|---|
+| 64 | **2.927** | | | | 2.950 | 3.013 | 3e-3 | 3e-3 | — |
+| 128 | 2.952 | **2.935** | 2.936 | 2.939 | 2.956 | 3.032 | 4e-3 | 4.2e-3 | +0.008 |
+| 256 | 3.017* | | | **2.962** | 2.990 | 3.074 | 6e-3 | 6e-3 | +0.035 |
+| 512 | 3.273* | | | **3.021** | 3.041 | 3.244 | 6e-3 | 8.5e-3 | +0.094 |
+
+\* 1% warmup, so only 23 and 12 warmup steps.
+
+The best LR follows √(batch) through bs 256. At bs 512 the best tested LR is
+6e-3, but 8e-3 wasn't tried, so the rule may still hold there. The gap that
+re-tuning LR can't close grows quickly with batch size (+0.008, +0.035,
++0.094). At 614M tokens, the useful batch size for d8 is about 128.
+
+**LR × weight decay** (panel B, bs 64):
+
+| wd | lr 1e-3 | lr 3e-3 | lr 1e-2 |
+|---|---|---|---|
+| 0.033 | 2.990 | 2.940 | 2.966 |
+| 0.1 | 2.977 | 2.927 | **2.950** |
+| 0.2 | | **2.918** | |
+| 0.3 | **2.949** | 2.920 | 2.993 |
+
+The best weight decay falls as LR rises: 0.3 (or higher; untested) at 1e-3,
+0.2 at 3e-3, 0.1 at 1e-2. Weight decay can largely rescue a bad LR:
+lr 1e-3 goes from 2.977 to 2.949 with wd 0.3, as good as lr 1e-2 at wd 0.1.
+
+**Batch size × weight decay** (bs 256, lr 6e-3): wd 0.1 2.962, 0.2 2.954,
+**0.4 2.943**. Larger batches want more weight decay, and 0.4 may not be the
+end.
+
+**The rule that ties LR, weight decay and batch size together** (panel F):
+`1 / (lr × wd)` is the number of steps over which AdamW "forgets" old
+updates (the weights behave like an exponential moving average of recent
+updates with that timescale; Wang & Aitchison, 2024). Multiply by the number
+of steps to get how many timescales fit in training. The best weight decay
+puts that product at about 3–10:
+
+| config | best wd | lr × wd × steps |
+|---|---|---|
+| bs 64, lr 1e-3 | 0.3 (edge of grid) | 2.8 |
+| bs 64, lr 3e-3 | 0.2 | 5.6 |
+| bs 64, lr 1e-2 | 0.1 | 9.4 |
+| bs 256, lr 6e-3 | 0.4 (edge of grid) | 5.6 |
+
+So when LR goes up, weight decay should go down; and when batch size goes up
+(fewer steps), weight decay should go up. A practical default is
+`wd ≈ 5 / (lr × steps)`.
+
+**LR × warmup** (panel C, bs 64, wd 0.1):
+
+| warmup | lr 3e-3 | lr 1e-2 | lr 3e-2 |
+|---|---|---|---|
+| 1% | 2.927 | 2.950 | 3.013 |
+| 3% | 2.927 | 2.922 | 2.992 |
+| 9% | 2.922 | **2.915** | 2.967 |
+
+Longer warmup helps more the higher the LR (−0.005 at 3e-3, −0.035 at 1e-2,
+−0.046 at 3e-2). With 9% warmup, the best LR moves from 3e-3 to 1e-2, and
+that combination is the best run so far. Warmup and LR must be tuned
+together: the default 1% warmup was what held the LR optimum at 3e-3.
+
+**Batch size × warmup** (bs 256, lr 6e-3): 23 steps (1%) **3.086**, 93 steps
+(4%) 2.962, 280 steps (12%) **2.950**. The same 1% that gives 94 steps at
+bs 64 gives only 23 steps at bs 256, and that costs 0.12. Warmup should be
+set in steps (at least ~100, more at high LR), not as a percentage.
+
+**Hyperparameters to tune together:**
+
+1. **LR and batch size:** scale LR by √(batch ratio); works up to bs 256.
+2. **LR, weight decay and steps:** keep lr × wd × steps ≈ 5.
+3. **LR and warmup:** higher LR needs longer warmup; with long warmup the
+   best LR is about 3× higher.
+4. **Batch size and warmup:** fix warmup in steps, not percent.
+5. **Batch size and weight decay:** fewer steps → raise wd (rule 2).
+
+### (c) Schedulers × the other hyperparameters
+
+**Schedule × LR** (panel D, bs 64, wd 0.1, 1% warmup):
+
+| schedule | lr 1e-3 | lr 3e-3 | lr 1e-2 | best LR |
+|---|---|---|---|---|
+| linear | 2.977 | **2.927** | 2.950 | 3e-3 |
+| cosine | 2.983 | 2.934 | 2.948 | 3e-3, flat to 1e-2 |
+| wsd0.2 | **2.950** | 2.936 | 2.997 | 3e-3, leaning lower |
+| constant | 3.054 | 3.097 | 3.264 | ≤ 1e-3 |
+
+The more time a schedule spends at peak LR, the lower its best peak LR.
+The average LR over training is 0.5× peak for linear and cosine, 0.9× for
+wsd0.2 and 1.0× for constant. At lr 1e-3, wsd0.2 is the best schedule
+(more time at a too-low LR helps); at 1e-2 it is far behind linear and
+cosine. Cosine is a bit more tolerant of high LR than linear.
+
+**Schedule × weight decay** (panel E, bs 64, lr 3e-3):
+
+| schedule | wd 0.033 | wd 0.1 | wd 0.2 | wd 0.3 |
+|---|---|---|---|---|
+| linear | 2.940 | 2.927 | **2.918** | 2.920 |
+| wsd0.2 | **2.932** | 2.936 | | 2.967 |
+| constant | **3.037** | 3.097 | | 3.226 |
+
+The trends are opposite: linear wants more weight decay, wsd and constant
+want less. Weight decay partly acts as an LR schedule. With low weight
+decay the weights keep growing during training (final weight RMS 0.195 at
+wd 0.033 vs 0.095 at wd 0.3 for constant), and since the effective step is
+lr / ‖W‖, growing weights shrink the effective LR over time: an implicit
+decay. A constant schedule has no other decay, so it benefits most. Linear
+decay already anneals, so it can use stronger weight decay. When changing
+the schedule, re-tune weight decay.
+
+**Schedule × batch size** (bs 256, lr 6e-3): wsd0.2 2.956, linear 2.962,
+cosine 2.974. Roughly the same order as at bs 64; wsd is slightly ahead at
+large batch, cosine behind.
+
+**Schedule × warmup** (lr 3e-3): cosine 1% 2.934 → 3% 2.932; wsd0.2 1% 2.936
+→ 20% 2.931; linear 1% 2.927 → 9% 2.922. At lr 3e-3, warmup changes every
+schedule by ≤ 0.005.
+
+**Other hyperparameters:**
+
+| knob | runs (loss) | effect |
+|---|---|---|
+| WSD decay fraction | 0.1 2.954, 0.2 2.936, **0.4 2.921** (linear: 2.927) | large: 0.033 from 0.1 to 0.4 |
+| WSD decay shape | linear 2.936, cosine 2.941 | small (0.005) |
+| Adam β2 at lr 1e-2 | 0.9 2.953, 0.95 2.950, **0.99 2.936** | 0.014 |
+| Gradient clipping at lr 3e-2 | clip 1.0 3.001 / 3.024, none 3.029 | within noise at this LR |
+
+- **WSD decay fraction is the key extra knob.** In a run this short, a 10–20%
+  cooldown is too short. With 40% it slightly beats linear decay.
+- **β2 0.99 helps at high LR:** a longer second-moment average gives
+  steadier per-parameter step sizes. It was only tested at lr 1e-2.
+- **Gradient clipping barely matters** even at lr 3e-2.
 
 ### Next experiments
 
-1. ~~bs 128 with lr 4e-3–6e-3~~ done: best 4e-3, 2.935.
-2. ~~Constant LR with 1% warmup~~ done: 3.097, so decay is worth ~0.17.
-3. ~~bs 256 at the √-scaled LR 6e-3~~ done: 2.962 (vs 3.017 at 3e-3).
-4. Fill in the LR × weight-decay grid around the optimum: lr {2e-3, 4e-3} ×
-   wd {0.2, 0.3}, to see whether the best wd moves with LR (the hatched
-   cells in panel B).
-5. Combine the two improvements: bs 128, lr 4e-3, wd 0.2.
-6. bs 256 at lr 8e-3–1e-2 to see whether its optimum is above 6e-3.
-7. Repeat the top few configs with a different `model_seed` to measure noise
-   properly before reading anything into differences under about 0.01.
+1. **Combine the wins:** lr 1e-2, 9% warmup, β2 0.99, wd from the rule
+   (5 / (1e-2 × 9375) ≈ 0.05), with linear and wsd0.4.
+2. **Push warmup further at high LR:** lr 1e-2 and 3e-2 with 20% warmup.
+3. **Constant and wsd with lower weight decay:** wd 0.01 and 0, to find
+   where the implicit-decay effect peaks.
+4. **β2 0.99 at lr 3e-3**, to see whether it helps without high LR.
+5. **bs 512 at lr 8e-3**, and bs 256 with wd 0.4 plus 280 warmup steps.
+6. **Seed repeats** of the top 5 configs before trusting differences under
+   0.005.

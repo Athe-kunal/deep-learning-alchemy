@@ -1,17 +1,18 @@
 """How hyperparameters interact: final validation loss across pairs of settings.
 
-Uses every finished run with a linear schedule (whatever its tag) and lays the
-results out by hyperparameter value instead of by experiment:
+Uses every finished run (whatever its tag) and lays the results out by
+hyperparameter value instead of by experiment:
 
-  A. LR x batch size: final loss vs learning rate, one line per batch size.
-     Parallel curves = no interaction; an optimum that moves with batch size =
-     interaction (the sqrt-batch LR rule predicts where it moves).
-  B. LR x weight decay grid at bs 64. Empty cells are combinations not run yet.
-  C. Final loss vs lr * wd. If only the product mattered, both series would lie
-     on one curve.
-  D. Final weight RMS vs sqrt(lr / wd), the AdamW equilibrium prediction.
+  A. LR x batch size: final loss vs LR, one line per batch size. An optimum
+     that moves with batch size = interaction (sqrt-batch rule).
+  B. LR x weight decay grid (bs 64, linear).
+  C. LR x warmup grid (bs 64, wd 0.1, linear).
+  D. Schedule x LR grid (bs 64, wd 0.1, 1% warmup).
+  E. Schedule x weight decay grid (bs 64, lr 3e-3, 1% warmup).
+  F. Final loss vs lr * wd * steps, one line per (batch, lr): if the best weight
+     decay is set by this product, the minima line up.
 
-Repeated configs are averaged and each repeat is drawn as a small dot.
+Grid cells that were never run are hatched. Repeated configs are averaged.
 
     uv run python -m experiments.summary.plot_interactions
 """
@@ -19,8 +20,8 @@ Repeated configs are averaged and each repeat is drawn as a small dot.
 from __future__ import annotations
 
 import argparse
-import math
 from collections import defaultdict
+from dataclasses import dataclass
 
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
@@ -29,23 +30,24 @@ from matplotlib.colors import LinearSegmentedColormap, Normalize
 
 from experiments.summary.plot_all_experiments import (
     DEFAULTS,
-    GRID,
     PLOT_DIR,
-    REFERENCE,
     SERIES_COLORS,
     TEXT,
     TEXT_MUTED,
     load_runs,
     style_axes,
+    warmup_was_skipped,
 )
 
 OUT_PATH = PLOT_DIR / "interactions.png"
 
 # Panel A y-range; worse runs are pinned to the top edge with a "^" marker.
 LOSS_RANGE = (2.90, 3.30)
-# Panel B colour range; cells outside it saturate.
-GRID_LOSS_RANGE = (2.915, 3.05)
+# Heatmap colour range; cells outside it saturate.
+GRID_LOSS_RANGE = (2.91, 3.06)
 PARAM_KEY = "logging/rms/global/parameter"
+SCHEDULES = ("linear", "cos", "wsd0.2", "constant")
+BASE_WARMUP_STEPS = 93
 
 # Single-hue sequential ramp (light -> dark = worse -> better loss).
 SEQUENTIAL = LinearSegmentedColormap.from_list(
@@ -53,46 +55,95 @@ SEQUENTIAL = LinearSegmentedColormap.from_list(
 )
 
 
+@dataclass(frozen=True)
+class Point:
+    bs: int
+    lr: float
+    wd: float
+    warmup: float  # warmup_percent
+    schedule: str
+    default_optim: bool  # beta1/beta2/clipping at their defaults
+    loss: float
+    param_rms: float | None
+
+    @property
+    def steps(self) -> int:
+        return DEFAULTS.num_train_sequences // self.bs
+
+    @property
+    def standard_warmup(self) -> bool:
+        """1% (the default), or ~93 steps for batch sizes above 64."""
+        return self.warmup in (DEFAULTS.warmup_percent, round(BASE_WARMUP_STEPS / self.steps, 4))
+
+
 def lr_label(lr: float) -> str:
     return f"{lr:.0e}".replace("e-0", "e-")
 
 
-def is_standard_recipe(cfg) -> bool:
-    """Default optimizer settings and standard warmup (1%, or ~93 steps for bs > 64).
-
-    Runs that change warmup, beta1/beta2 or clipping would otherwise be averaged
-    into the (batch, lr, wd) cells as if they were repeats. Different model seeds
-    are kept: those are real repeats.
-    """
-    bs = int(cfg["batch_size"])
-    standard_warmups = {DEFAULTS.warmup_percent, round(93 / (DEFAULTS.num_train_sequences // bs), 4)}
-    return (
-        float(cfg.get("warmup_percent", DEFAULTS.warmup_percent)) in standard_warmups
-        and cfg.get("beta1", DEFAULTS.beta1) == DEFAULTS.beta1
-        and cfg.get("beta2", DEFAULTS.beta2) == DEFAULTS.beta2
-        and cfg.get("grad_norm", DEFAULTS.grad_norm) == DEFAULTS.grad_norm
-    )
-
-
-def collect(writer: str):
-    """Finished linear-schedule runs keyed by (batch, lr, wd); values are lists."""
-    by_key = defaultdict(list)
+def collect(writer: str) -> list[Point]:
+    points = []
     for runs in load_runs(writer).values():
         for run in runs:
-            if run.status != "finished" or run.final_val is None:
+            if run.status != "finished" or run.final_val is None or warmup_was_skipped(run):
                 continue
             cfg = run.config
-            if cfg.get("lr_schedule") != "linear" or not is_standard_recipe(cfg):
-                continue
-            param = run.record.final_metric(PARAM_KEY)
-            key = (int(cfg["batch_size"]), float(cfg["optim_lr"]), float(cfg["weight_decay"]))
-            by_key[key].append((run.final_val, param))
-    return by_key
+            points.append(Point(
+                bs=int(cfg["batch_size"]),
+                lr=float(cfg["optim_lr"]),
+                wd=float(cfg["weight_decay"]),
+                warmup=float(cfg["warmup_percent"]),
+                schedule=str(cfg["lr_schedule"]),
+                default_optim=(
+                    cfg.get("beta1", DEFAULTS.beta1) == DEFAULTS.beta1
+                    and cfg.get("beta2", DEFAULTS.beta2) == DEFAULTS.beta2
+                    and cfg.get("grad_norm", DEFAULTS.grad_norm) == DEFAULTS.grad_norm
+                ),
+                loss=run.final_val,
+                param_rms=run.record.final_metric(PARAM_KEY),
+            ))
+    return points
+
+
+def select(points, **fixed):
+    """Points with default optimizer settings matching every fixed field."""
+    out = []
+    for p in points:
+        if not p.default_optim:
+            continue
+        if all(
+            (getattr(p, key) if key != "standard_warmup" else p.standard_warmup) == value
+            for key, value in fixed.items()
+        ):
+            out.append(p)
+    return out
+
+
+def prefer_step_warmup(points):
+    """For bs > 64, drop 1%-warmup runs when the same config also ran with ~93 steps.
+
+    The early lr 3e-3 batch sweep used 1% warmup (few steps at large batch); later
+    runs use ~93 steps. Keep the 1% runs only where nothing better exists, so the
+    two recipes are never averaged together as if they were repeats.
+    """
+    def key(p):
+        return (p.bs, p.lr, p.wd, p.schedule)
+
+    with_steps = {key(p) for p in points if p.bs > 64 and p.warmup != DEFAULTS.warmup_percent}
+    return [p for p in points
+            if not (p.bs > 64 and p.warmup == DEFAULTS.warmup_percent and key(p) in with_steps)]
 
 
 def mean(values):
     values = [v for v in values if v is not None]
     return sum(values) / len(values) if values else None
+
+
+def note(ax, text):
+    ax.text(0.0, -0.17, text, transform=ax.transAxes, fontsize=7.5, color=TEXT_MUTED, va="top")
+
+
+def title(ax, text, pad=8):
+    ax.set_title(text, loc="left", fontsize=11, color=TEXT, pad=pad)
 
 
 def setup_log_lr_axis(ax, lrs):
@@ -104,21 +155,64 @@ def setup_log_lr_axis(ax, lrs):
     ax.xaxis.set_minor_locator(mticker.NullLocator())
 
 
-def panel_lr_batch(ax, by_key):
-    """A: loss vs LR, one line per batch size (wd 0.1 only, so wd isn't mixed in)."""
+def heatmap(ax, cells, cols, rows, col_label, row_label, xlabel, ylabel):
+    """cells: {(col, row): [losses]}. Darker = lower loss; bold = best; hatched = not run."""
+    norm = Normalize(*GRID_LOSS_RANGE)
+    means = {key: mean(vals) for key, vals in cells.items() if vals}
+    best = min(means.values()) if means else None
+    for ci, col in enumerate(cols):
+        for ri, row in enumerate(rows):
+            y = means.get((col, row))
+            if y is None:
+                ax.add_patch(plt.Rectangle((ci - 0.5, ri - 0.5), 1, 1, facecolor="#f5f5f5",
+                                           edgecolor="white", linewidth=2, hatch="///", zorder=1))
+                ax.text(ci, ri, "not run", ha="center", va="center", fontsize=7, color="#9a9a9a")
+                continue
+            shade = 1 - norm(np.clip(y, *GRID_LOSS_RANGE))
+            ax.add_patch(plt.Rectangle((ci - 0.5, ri - 0.5), 1, 1, facecolor=SEQUENTIAL(shade),
+                                       edgecolor="white", linewidth=2, zorder=1))
+            n = len(cells[(col, row)])
+            ax.text(ci, ri, f"{y:.3f}" + (f"\n(n={n})" if n > 1 else ""), ha="center", va="center",
+                    fontsize=8, color="white" if shade > 0.55 else TEXT,
+                    fontweight="bold" if y == best else "normal")
+    ax.set_xlim(-0.5, len(cols) - 0.5)
+    ax.set_ylim(-0.5, len(rows) - 0.5)
+    ax.set_xticks(range(len(cols)), [col_label(c) for c in cols])
+    ax.set_yticks(range(len(rows)), [row_label(r) for r in rows])
+    ax.tick_params(colors=TEXT_MUTED, labelsize=9, length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.set_xlabel(xlabel, fontsize=9, color=TEXT_MUTED)
+    ax.set_ylabel(ylabel, fontsize=9, color=TEXT_MUTED)
+
+
+def grid_cells(points, col_key, row_key):
+    cells = defaultdict(list)
+    for p in points:
+        cells[(getattr(p, col_key), getattr(p, row_key))].append(p.loss)
+    return cells
+
+
+GRID_NOTE = (f"Final val loss; darker = lower, saturating outside {GRID_LOSS_RANGE[0]}–{GRID_LOSS_RANGE[1]}. "
+             "Bold = best in panel.")
+
+
+def panel_lr_batch(ax, points):
+    """A: loss vs LR, one line per batch size (wd 0.1, linear, standard warmup)."""
     low, high = LOSS_RANGE
-    batch_sizes = sorted({bs for bs, _, wd in by_key if wd == 0.1})
-    all_lrs = sorted({lr for bs, lr, wd in by_key if wd == 0.1})
-    for index, bs in enumerate(batch_sizes):
+    pts = prefer_step_warmup(select(points, wd=0.1, schedule="linear", standard_warmup=True))
+    by_bs = defaultdict(lambda: defaultdict(list))
+    for p in pts:
+        by_bs[p.bs][p.lr].append(p.loss)
+    for index, bs in enumerate(sorted(by_bs)):
         color = SERIES_COLORS[index % len(SERIES_COLORS)]
-        points = sorted((lr, [v for v, _ in by_key[(bs, lr, 0.1)]]) for b, lr, wd in by_key if b == bs and wd == 0.1)
-        xs = [lr for lr, _ in points]
-        ys = [mean(vals) for _, vals in points]
-        shown = [min(y, high) for y in ys]
-        best_lr, best_y = min(zip(xs, ys), key=lambda p: p[1])
+        series = sorted(by_bs[bs].items())
+        xs = [lr for lr, _ in series]
+        ys = [mean(vals) for _, vals in series]
+        best_lr, best_y = min(zip(xs, ys), key=lambda q: q[1])
         label = f"bs {bs}" + (f"  (best {lr_label(best_lr)}: {best_y:.3f})" if len(xs) > 1 else f"  ({lr_label(best_lr)} only)")
-        ax.plot(xs, shown, color=color, linewidth=2.0, zorder=2, label=label)
-        for (lr, vals), y in zip(points, ys):
+        ax.plot(xs, [min(y, high) for y in ys], color=color, linewidth=2.0, zorder=2, label=label)
+        for (lr, vals), y in zip(series, ys):
             if y > high:
                 ax.scatter([lr], [high], marker="^", s=60, color=color, edgecolor="white", linewidth=1.5, zorder=4)
                 ax.annotate(f"{y:.2f}", (lr, high), xytext=(0, -14), textcoords="offset points",
@@ -127,132 +221,88 @@ def panel_lr_batch(ax, by_key):
                 ax.scatter([lr], [y], s=40, color=color, edgecolor="white", linewidth=1.5, zorder=3)
                 if len(vals) > 1:
                     ax.scatter([lr] * len(vals), vals, s=10, color=color, alpha=0.6, zorder=3)
-        # Ring the best point per batch size.
         if best_y <= high and len(xs) > 1:
             ax.scatter([best_lr], [best_y], s=180, facecolor="none", edgecolor=color, linewidth=1.8, zorder=4)
-    setup_log_lr_axis(ax, all_lrs)
+    setup_log_lr_axis(ax, [p.lr for p in pts])
     ax.set_ylim(low, high + 0.01)
     style_axes(ax)
     ax.set_xlabel("Learning rate", fontsize=9, color=TEXT_MUTED)
     ax.set_ylabel("Final validation loss", fontsize=9, color=TEXT_MUTED)
     ax.legend(frameon=False, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3, labelcolor=TEXT)
-    ax.set_title("A. Learning rate × batch size (wd 0.1, linear)", loc="left", fontsize=11, color=TEXT, pad=44)
-    ax.text(0.0, -0.2,
-            "Ring = best LR per batch size. ^ = off scale (value shown). Small dots = repeats.\n"
-            "Warmup is ~93 steps for most bs ≥ 128 runs, 1% for bs 64 and the lr 3e-3 batch sweep.",
-            transform=ax.transAxes, fontsize=7.5, color=TEXT_MUTED, va="top")
+    title(ax, "A. Learning rate × batch size (wd 0.1, linear)", pad=44)
+    note(ax, "Ring = best LR per batch size. ^ = off scale (value shown). Small dots = repeats.\n"
+             "Warmup: 1% at bs 64 and in the lr 3e-3 batch sweep, ~93 steps otherwise.")
 
 
-def panel_lr_wd_grid(ax, by_key):
-    """B: LR x weight decay grid at bs 64; blank cells were never run."""
-    keys = [(lr, wd) for bs, lr, wd in by_key if bs == 64]
-    lrs = sorted({lr for lr, _ in keys})
-    wds = sorted({wd for _, wd in keys})
-    norm = Normalize(*GRID_LOSS_RANGE)
-    for col, lr in enumerate(lrs):
-        for row, wd in enumerate(wds):
-            vals = [v for v, _ in by_key.get((64, lr, wd), [])]
-            if not vals:
-                ax.add_patch(plt.Rectangle((col - 0.5, row - 0.5), 1, 1, facecolor="#f5f5f5",
-                                           edgecolor="white", linewidth=2, hatch="///", zorder=1))
-                ax.text(col, row, "not run", ha="center", va="center", fontsize=7, color="#9a9a9a")
-                continue
-            y = mean(vals)
-            # Reverse so darker = lower (better) loss.
-            shade = 1 - norm(np.clip(y, *GRID_LOSS_RANGE))
-            ax.add_patch(plt.Rectangle((col - 0.5, row - 0.5), 1, 1, facecolor=SEQUENTIAL(shade),
-                                       edgecolor="white", linewidth=2, zorder=1))
-            ink = "white" if shade > 0.55 else TEXT
-            text = f"{y:.3f}" + (f"\n(n={len(vals)})" if len(vals) > 1 else "")
-            ax.text(col, row, text, ha="center", va="center", fontsize=8, color=ink,
-                    fontweight="bold" if y == min(mean([v for v, _ in by_key[(64, l, w)]]) for l, w in keys) else "normal")
-    ax.set_xlim(-0.5, len(lrs) - 0.5)
-    ax.set_ylim(-0.5, len(wds) - 0.5)
-    ax.set_xticks(range(len(lrs)), [lr_label(lr) for lr in lrs])
-    ax.set_yticks(range(len(wds)), [f"{wd:g}" for wd in wds])
-    ax.tick_params(colors=TEXT_MUTED, labelsize=9, length=0)
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-    ax.set_xlabel("Learning rate", fontsize=9, color=TEXT_MUTED)
-    ax.set_ylabel("Weight decay", fontsize=9, color=TEXT_MUTED)
-    ax.set_title("B. Learning rate × weight decay (bs 64, linear)", loc="left", fontsize=11, color=TEXT, pad=44)
-    ax.text(0.0, -0.2,
-            f"Final val loss; darker = lower. Colour saturates outside {GRID_LOSS_RANGE[0]}–{GRID_LOSS_RANGE[1]}. Bold = best.\n"
-            "Hatched cells are the combinations to run next to see the full interaction.",
-            transform=ax.transAxes, fontsize=7.5, color=TEXT_MUTED, va="top")
+def panel_lr_wd(ax, points):
+    pts = select(points, bs=64, schedule="linear", warmup=0.01)
+    cells = grid_cells(pts, "lr", "wd")
+    heatmap(ax, cells, sorted({p.lr for p in pts if p.lr >= 1e-3}), sorted({p.wd for p in pts}),
+            lr_label, lambda w: f"{w:g}", "Learning rate", "Weight decay")
+    title(ax, "B. Learning rate × weight decay (bs 64, linear, 1% warmup)", pad=44)
+    note(ax, GRID_NOTE + "\nThe best wd falls as LR rises: 0.3 at 1e-3, 0.2 at 3e-3, 0.1 at 1e-2.")
 
 
-def lr_and_wd_series(by_key):
-    """The two one-factor sweeps at bs 64: vary LR (wd 0.1) and vary WD (lr 3e-3)."""
-    vary_lr = sorted((lr, wd, by_key[(64, lr, wd)]) for bs, lr, wd in by_key if bs == 64 and wd == 0.1)
-    vary_wd = sorted((lr, wd, by_key[(64, lr, wd)]) for bs, lr, wd in by_key if bs == 64 and lr == 3e-3)
-    return [("vary lr (wd 0.1)", vary_lr, "lr"), ("vary wd (lr 3e-3)", vary_wd, "wd")]
+def panel_lr_warmup(ax, points):
+    pts = select(points, bs=64, schedule="linear", wd=0.1)
+    cells = grid_cells(pts, "lr", "warmup")
+    heatmap(ax, cells, sorted({p.lr for p in pts if p.lr >= 1e-3}), sorted({p.warmup for p in pts}),
+            lr_label, lambda w: f"{w:.2%}".replace(".00%", "%"), "Learning rate", "Warmup (fraction of steps)")
+    title(ax, "C. Learning rate × warmup (bs 64, wd 0.1, linear)", pad=44)
+    note(ax, GRID_NOTE + "\nLonger warmup lets higher LRs work: with 9% warmup the best LR moves from 3e-3 to 1e-2.")
 
 
-def point_label(lr, wd, varies):
-    return lr_label(lr) if varies == "lr" else f"wd {wd:g}"
+def panel_schedule_lr(ax, points):
+    pts = [p for p in select(points, bs=64, wd=0.1, warmup=0.01) if p.schedule in SCHEDULES]
+    cells = grid_cells(pts, "lr", "schedule")
+    heatmap(ax, cells, sorted({p.lr for p in pts if 1e-3 <= p.lr <= 1e-2}), list(SCHEDULES),
+            lr_label, str, "Learning rate", "Schedule")
+    title(ax, "D. Schedule × learning rate (bs 64, wd 0.1, 1% warmup)")
+    note(ax, GRID_NOTE + "\nSchedules that stay at peak LR longer (wsd, constant) prefer a lower peak LR.")
 
 
-def panel_product(ax, by_key):
-    """C: final loss vs lr*wd for both one-factor sweeps."""
-    low, high = 2.90, 3.10
-    for index, (name, points, varies) in enumerate(lr_and_wd_series(by_key)):
-        color = SERIES_COLORS[index]
-        xs = [lr * wd for lr, wd, _ in points]
-        ys = [mean([v for v, _ in vals]) for _, _, vals in points]
-        ax.plot(xs, [min(y, high) for y in ys], color=color, linewidth=2.0, zorder=2, label=name)
-        for (lr, wd, _), x, y in zip(points, xs, ys):
-            off = y > high
-            ax.scatter([x], [min(y, high)], marker="^" if off else "o", s=40, color=color,
-                       edgecolor="white", linewidth=1.5, zorder=3)
-            text = point_label(lr, wd, varies) + (f" ({y:.2f})" if off else "")
-            ax.annotate(text, (x, min(y, high)), xytext=(5, 6 if index == 0 else -12),
-                        textcoords="offset points", fontsize=7.5, color=TEXT_MUTED)
+def panel_schedule_wd(ax, points):
+    pts = [p for p in select(points, bs=64, lr=3e-3, warmup=0.01) if p.schedule in SCHEDULES]
+    cells = grid_cells(pts, "wd", "schedule")
+    heatmap(ax, cells, [wd for wd in sorted({p.wd for p in pts}) if 0.03 <= wd <= 0.3], list(SCHEDULES),
+            lambda w: f"{w:g}", str, "Weight decay", "Schedule")
+    title(ax, "E. Schedule × weight decay (bs 64, lr 3e-3, 1% warmup)")
+    note(ax, GRID_NOTE + "\nOpposite trends: linear wants more wd, wsd and constant want less.")
+
+
+def panel_decay_product(ax, points):
+    """F: loss vs lr*wd*steps per (batch, lr): do the minima line up?"""
+    pts = prefer_step_warmup(select(points, schedule="linear", standard_warmup=True))
+    groups = defaultdict(list)
+    for p in pts:
+        groups[(p.bs, p.lr)].append(p)
+    # Only (batch, lr) pairs where weight decay was actually varied.
+    series = [(key, sorted(g, key=lambda p: p.wd)) for key, g in sorted(groups.items())
+              if len({p.wd for p in g}) >= 3]
+    for index, ((bs, lr), g) in enumerate(series):
+        color = SERIES_COLORS[index % len(SERIES_COLORS)]
+        by_wd = defaultdict(list)
+        for p in g:
+            by_wd[p.wd].append(p)
+        wds = sorted(by_wd)
+        xs = [lr * wd * by_wd[wd][0].steps for wd in wds]
+        ys = [mean([p.loss for p in by_wd[wd]]) for wd in wds]
+        ax.plot(xs, ys, color=color, linewidth=2.0, zorder=2, label=f"bs {bs}, lr {lr_label(lr)}")
+        ax.scatter(xs, ys, s=36, color=color, edgecolor="white", linewidth=1.5, zorder=3)
+        best = int(np.argmin(ys))
+        ax.scatter([xs[best]], [ys[best]], s=170, facecolor="none", edgecolor=color, linewidth=1.8, zorder=4)
+        for wd, x, y in zip(wds, xs, ys):
+            ax.annotate(f"{wd:g}", (x, y), xytext=(4, 5), textcoords="offset points", fontsize=7, color=TEXT_MUTED)
+    ax.axvspan(3, 10, color="#f2f2f2", zorder=0)
     ax.set_xscale("log")
-    ax.set_ylim(low, high + 0.01)
+    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g}"))
     style_axes(ax)
-    ax.set_xlabel("lr × weight decay  (sets the equilibrium rotation rate of the weights)", fontsize=9, color=TEXT_MUTED)
+    ax.set_xlabel("lr × weight decay × total steps", fontsize=9, color=TEXT_MUTED)
     ax.set_ylabel("Final validation loss", fontsize=9, color=TEXT_MUTED)
-    ax.legend(frameon=False, fontsize=8, loc="lower left", labelcolor=TEXT)
-    ax.set_title("C. Does only lr × wd matter?  (bs 64)", loc="left", fontsize=11, color=TEXT, pad=8)
-    ax.text(0.0, -0.2,
-            "If loss depended only on the product, both lines would lie on one curve.\n"
-            "At the same lr × wd, raising wd beats raising lr: lr also matters on its own (update noise).",
-            transform=ax.transAxes, fontsize=7.5, color=TEXT_MUTED, va="top")
-
-
-def panel_equilibrium(ax, by_key):
-    """D: final weight RMS vs sqrt(lr/wd), the AdamW steady-state prediction."""
-    xs_all, ys_all = [], []
-    for index, (name, points, varies) in enumerate(lr_and_wd_series(by_key)):
-        color = SERIES_COLORS[index]
-        xs = [math.sqrt(lr / wd) for lr, wd, _ in points]
-        ys = [mean([p for _, p in vals]) for _, _, vals in points]
-        ax.scatter(xs, ys, s=40, color=color, edgecolor="white", linewidth=1.5, zorder=3, label=name)
-        for (lr, wd, _), x, y in zip(points, xs, ys):
-            ax.annotate(point_label(lr, wd, varies), (x, y), xytext=(5, 6 if index == 0 else -12),
-                        textcoords="offset points", fontsize=7.5, color=TEXT_MUTED)
-        xs_all += xs
-        ys_all += ys
-    # Fit y = c * x through the origin on runs that have had time to equilibrate
-    # (lr * wd * steps >> 1); the low-lr runs never leave their init norm.
-    fit = [(x, y) for x, y in zip(xs_all, ys_all) if x >= 0.09]
-    if fit:
-        c = sum(x * y for x, y in fit) / sum(x * x for x, _ in fit)
-        line_x = np.geomspace(min(xs_all), max(xs_all), 50)
-        ax.plot(line_x, c * line_x, color=REFERENCE, linewidth=1.4, linestyle=(0, (4, 3)), zorder=1,
-                label="‖W‖ ∝ √(lr / wd)")
-    ax.set_xscale("log")
-    ax.set_yscale("log")
-    style_axes(ax)
-    ax.set_xlabel("√(lr / weight decay)", fontsize=9, color=TEXT_MUTED)
-    ax.set_ylabel("Final global weight RMS", fontsize=9, color=TEXT_MUTED)
-    ax.legend(frameon=False, fontsize=8, loc="upper left", labelcolor=TEXT)
-    ax.set_title("D. Weight size is set by lr / wd  (bs 64)", loc="left", fontsize=11, color=TEXT, pad=8)
-    ax.text(0.0, -0.2,
-            "AdamW steady state: each step adds ~lr of random-walk growth and removes lr·wd·W.\n"
-            "Very low LRs (1e-4, 3e-4) never reach equilibrium and stay at the init norm (~0.042).",
-            transform=ax.transAxes, fontsize=7.5, color=TEXT_MUTED, va="top")
+    ax.legend(frameon=False, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, labelcolor=TEXT)
+    title(ax, "F. Best weight decay is set by lr × wd × steps (linear)", pad=44)
+    note(ax, "Point labels = weight decay; ring = best wd for that (batch, lr). Shaded band: 3–10.\n"
+             "1 / (lr × wd) is AdamW's forgetting timescale in steps; the product is how many times it fits in training.")
 
 
 def main() -> None:
@@ -260,27 +310,22 @@ def main() -> None:
     parser.add_argument("--writer", default="tensorboard")
     args = parser.parse_args()
 
-    by_key = collect(args.writer)
-    if not by_key:
-        raise RuntimeError("No finished linear-schedule runs found.")
+    points = collect(args.writer)
+    if not points:
+        raise RuntimeError("No finished runs found.")
 
-    fig, axes = plt.subplots(2, 2, figsize=(16, 12))
-    fig.subplots_adjust(hspace=0.42, wspace=0.22)
-    panel_lr_batch(axes[0, 0], by_key)
-    panel_lr_wd_grid(axes[0, 1], by_key)
-    panel_product(axes[1, 0], by_key)
-    panel_equilibrium(axes[1, 1], by_key)
+    fig, axes = plt.subplots(3, 2, figsize=(16, 20))
+    fig.subplots_adjust(hspace=0.6, wspace=0.22)
+    panel_lr_batch(axes[0, 0], points)
+    panel_lr_wd(axes[0, 1], points)
+    panel_lr_warmup(axes[1, 0], points)
+    panel_decay_product(axes[1, 1], points)
+    panel_schedule_lr(axes[2, 0], points)
+    panel_schedule_wd(axes[2, 1], points)
 
     PLOT_DIR.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUT_PATH, dpi=150, bbox_inches="tight", facecolor="white")
     plt.close(fig)
-
-    print(f"{'bs':<6}{'lr':<8}{'wd':<6}{'n':<3}{'final val':<11}{'weight rms':<11}")
-    for (bs, lr, wd), vals in sorted(by_key.items()):
-        losses = [v for v, _ in vals]
-        print(f"{bs:<6}{lr_label(lr):<8}{wd:<6g}{len(vals):<3}{mean(losses):<11.4f}"
-              f"{mean([p for _, p in vals]) or float('nan'):<11.4f}"
-              + ("  repeats: " + ", ".join(f"{v:.4f}" for v in losses) if len(losses) > 1 else ""))
     print(OUT_PATH)
 
 
