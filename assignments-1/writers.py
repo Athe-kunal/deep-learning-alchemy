@@ -19,6 +19,7 @@ import importlib
 import json
 import math
 import os
+import re
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -166,6 +167,63 @@ def _json_default(value):
     return repr(value)
 
 
+# Per-layer RMS metrics are logged as one tag per layer
+# (logging/rms/model.layers.<N>.<sublayer>/<kind>), so TensorBoard shows each
+# layer in its own chart. A Custom Scalars layout overlays all layers of one
+# sublayer in a single chart. The layout lives in its own folder under the
+# TensorBoard root (no run_meta.json, so it is not treated as a run) and
+# applies to every run, finished or not.
+LAYER_LAYOUT_DIRNAME = "_layer_layout"
+LAYER_SUBMODULES = (
+    # (name used in the tag, kinds that are logged for it)
+    ("", ("activation",)),  # whole block output: model.layers.N
+    ("input_layernorm", ("activation", "gradient", "parameter")),
+    ("self_attn", ("activation",)),
+    ("self_attn.q_proj", ("activation", "gradient", "parameter")),
+    ("self_attn.k_proj", ("activation", "gradient", "parameter")),
+    ("self_attn.v_proj", ("activation", "gradient", "parameter")),
+    ("self_attn.o_proj", ("activation", "gradient", "parameter")),
+    ("self_attn.q_norm", ("activation", "gradient", "parameter")),
+    ("self_attn.k_norm", ("activation", "gradient", "parameter")),
+    ("post_attention_layernorm", ("activation", "gradient", "parameter")),
+    ("mlp", ("activation",)),
+    ("mlp.gate_proj", ("activation", "gradient", "parameter")),
+    ("mlp.up_proj", ("activation", "gradient", "parameter")),
+    ("mlp.down_proj", ("activation", "gradient", "parameter")),
+)
+
+
+def layer_layout() -> dict:
+    layout = {}
+    for kind in ("activation", "gradient", "parameter"):
+        charts = {}
+        for sub, kinds in LAYER_SUBMODULES:
+            if kind not in kinds:
+                continue
+            suffix = rf"\.{re.escape(sub)}" if sub else ""
+            regex = rf"^logging/rms/model\.layers\.\d+{suffix}/{kind}$"
+            charts[f"{kind}: {sub or 'block output'} (all layers)"] = ["Multiline", [regex]]
+        layout[f"per-layer {kind} RMS"] = charts
+    return layout
+
+
+def write_layer_layout(tensorboard_dir: str | Path, force: bool = False) -> Path:
+    """Write the all-layers Custom Scalars layout once under ``tensorboard_dir``."""
+    from torch.utils.tensorboard import SummaryWriter
+
+    layout_dir = Path(tensorboard_dir) / LAYER_LAYOUT_DIRNAME
+    existing = list(layout_dir.glob("events.out.tfevents.*"))
+    if existing and not force:
+        return layout_dir
+    layout_dir.mkdir(parents=True, exist_ok=True)
+    for path in existing:
+        path.unlink()
+    writer = SummaryWriter(log_dir=str(layout_dir))
+    writer.add_custom_scalars(layer_layout())
+    writer.close()
+    return layout_dir
+
+
 class TensorBoardWriter(Writer):
     """Writes event files to ``<tensorboard_dir>/<run_name>``.
 
@@ -207,6 +265,10 @@ class TensorBoardWriter(Writer):
 
         self._run_dir = Path(self.config.tensorboard_dir) / run_name
         self._run_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            write_layer_layout(self.config.tensorboard_dir)
+        except Exception as error:  # a missing layout must never stop training
+            print(f"Could not write the TensorBoard layer layout: {error}")
         meta_path = self._run_dir / self.META_FILENAME
         previous = {}
         if meta_path.exists():

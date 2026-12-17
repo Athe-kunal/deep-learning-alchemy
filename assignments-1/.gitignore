@@ -13,3 +13,4 @@ slurmjobs/
 .wandb.secret.env
 .venv/
 wandb/
+experiments/taxonomy_weekly

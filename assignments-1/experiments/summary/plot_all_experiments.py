@@ -28,14 +28,14 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 from matplotlib.gridspec import GridSpec
 
-from train import TrainConfig
+from train import TrainConfig, training_model_name
 from writers import RunRecord, TensorBoardWriter, resolve_writer_class
 
 PLOT_DIR = Path(__file__).resolve().parent / "plots"
 OUT_PATH = PLOT_DIR / "all_experiments.png"
 
 # Ranking x-axis stops here; worse runs are pinned to the edge with their value.
-RANKING_MAX_LOSS = 3.55
+RANKING_MAX_LOSS = 3.3  # worse runs get an off-scale arrow with their value
 
 # Runs marked "running" whose files have not changed for this long are abandoned.
 STALE_MINUTES = 60
@@ -68,6 +68,7 @@ GROUP_TITLES = {
     "c-schedule-bs-v1": "(c) Schedule x batch size (bs 256, lr 6e-3)",
     "c-schedule-warmup-v1": "(c) Schedule x warmup (cosine, 3%)",
     "c-extra-knobs-v1": "(c) WSD decay, Adam beta2, grad clipping",
+    "quiz-check-v1": "Quiz check: bs 128, lr 1e-3 (p. 6 option B)",
 }
 
 DEFAULTS = TrainConfig()
@@ -78,6 +79,17 @@ BASELINE = {
     "warmup_percent": DEFAULTS.warmup_percent,
     "weight_decay": DEFAULTS.weight_decay,
 }
+# These plots compare hyperparameters on one setup: the default model on DCLM.
+# Runs on other datasets (e.g. taxonomy_weekly) or other model sizes (the
+# scaling-law sweep) are not comparable and are left out.
+REFERENCE_DATASET = DEFAULTS.train_dataset.tag
+REFERENCE_MODEL = training_model_name(DEFAULTS)
+
+
+def is_reference_setup(record: RunRecord) -> bool:
+    dataset = record.config.get("train_dataset") or {}
+    tag = dataset.get("tag") if isinstance(dataset, dict) else getattr(dataset, "tag", None)
+    return tag == REFERENCE_DATASET and record.config.get("model_name") == REFERENCE_MODEL
 # Fields that can differ between runs, in the order used to build labels.
 LABEL_FIELDS = (
     "optim_lr", "weight_decay", "lr_schedule", "batch_size", "warmup_percent",
@@ -208,7 +220,7 @@ def load_runs(writer: str) -> dict[str, list[Run]]:
         runs = [
             Run(record=record, tag=tag, status=run_status(record))
             for record in writer_cls.read_runs(tag)
-            if record.metric("val_loss")
+            if record.metric("val_loss") and is_reference_setup(record)
         ]
         if runs:
             groups[tag] = runs
@@ -382,7 +394,9 @@ def main() -> None:
         ax.axis("off")
         ax.text(0, 1, "\n".join(notes), va="top", ha="left", fontsize=8.5, color=TEXT_MUTED, wrap=True)
 
-    ranking_ax = fig.add_subplot(grid[panel_rows, :])
+    # Span only the right two columns: the long run labels sit in the left
+    # column instead of pushing the whole figure wider.
+    ranking_ax = fig.add_subplot(grid[panel_rows, 1:])
     plot_ranking(ranking_ax, finished_ranked, baseline)
 
     PLOT_DIR.mkdir(parents=True, exist_ok=True)

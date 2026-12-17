@@ -132,9 +132,21 @@ C_RUNS = [
     run(C_EXTRA, learning_rate=3e-2, grad_norm=None),
 ]
 
+# ---------------------------------------------------------------------------
+# Quiz check: the easy example question on p. 6 of a1_basics.pdf ranks
+# A (lr 3e-3, bs 64), B (lr 1e-3, bs 128), C (lr 9e-3, bs 128). A is the
+# default run and bs 128 lr 1e-2 stands in for C; B had no run. The question's
+# config only sets lr and batch size, so warmup stays at the default 1%.
+# ---------------------------------------------------------------------------
+QUIZ_CHECK = "quiz-check-v1"
+QUIZ_RUNS = [
+    run(QUIZ_CHECK, batch_size=128, learning_rate=1e-3, warmup_percent=0.01),
+]
+
 # Pick which parts to launch. Each part queues on the GPUs given with --gpus.
-PARTS = {"a": A_RUNS, "b": B_RUNS, "c": C_RUNS}
-LAUNCH_PARTS = ("a", "b", "c")
+# a, b and c are finished; force_run=True would retrain them if relaunched.
+PARTS = {"a": A_RUNS, "b": B_RUNS, "c": C_RUNS, "quiz": QUIZ_RUNS}
+LAUNCH_PARTS = ("quiz",)
 RUNS = [config for part in LAUNCH_PARTS for config in PARTS[part]]
 
 # Finished runs, kept for reference (force_run=True would retrain them):

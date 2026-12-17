@@ -341,6 +341,12 @@ lr 3e-2, so differences under ~0.005 are not conclusive.
 
 \* 1% warmup, so only 23 and 12 warmup steps.
 
+**Added later (quiz check, `quiz-check-v1`, 1% warmup): bs 128 at lr 1e-3
+scored 3.024.** That is 0.089 worse than the bs 128 best (lr 4e-3, 2.935),
+while at bs 64 a similar miss (lr 1e-3, 3× too low) cost 0.050. With half the
+steps, a too-low LR is even more expensive. This was option B of the handout's
+easy example question (p. 6); see `quiz-assignments.md`.
+
 The best LR follows √(batch) through bs 256. At bs 512 the best tested LR is
 6e-3, but 8e-3 wasn't tried, so the rule may still hold there. The gap that
 re-tuning LR can't close grows quickly with batch size (+0.008, +0.035,
@@ -465,6 +471,73 @@ schedule by ≤ 0.005.
   steadier per-parameter step sizes. It was only tested at lr 1e-2.
 - **Gradient clipping barely matters** even at lr 3e-2.
 
+#### Why linear decay works well
+
+Linear is not the winner everywhere. It wins at the default lr 3e-3, ties
+cosine at 1e-2, and loses to wsd at 1e-3. Among schedules that decay to zero,
+the gaps at each schedule's best LR are under 0.01. Constant is the only clear
+loser, by 0.12–0.3. So the main finding is that **decaying to zero matters a
+lot, and the shape of the decay matters a little.**
+
+**Decaying removes the noise floor.** A useful picture:
+
+    loss(t) ≈ progress made so far  +  noise term ∝ current LR
+
+- **Progress** grows with the area under the LR curve: a high LR moves the
+  weights far.
+- **The noise term** comes from minibatch gradient noise. With a high LR the
+  weights bounce around the valley floor instead of settling, and the bounce
+  scales with the LR.
+
+A constant LR never removes the noise term. In the curves, constant tracks
+the other schedules for most of training, then stays flat while they drop
+sharply at the end. Most of the final loss is earned during the decay phase.
+The WSD sweep shows this directly: longer decay keeps helping, from 0.1
+(2.954) to 0.2 (2.936) to 0.4 (2.921).
+
+**Why linear in particular:** linear spends the most time annealing, since
+every step has a slightly lower LR than the one before. That is the right
+trade when the run is short compared with how long annealing takes.
+
+- **Theory:** for SGD on convex problems, linear decay to zero minimizes the
+  bound on the loss at the final step (Defazio et al., 2023, "When, Why and
+  How Much? Adaptive Learning Rate Scheduling by Refinement"). Cosine and step
+  schedules do worse in that bound.
+- **Practice:** Bergsma et al. (2025, "Straight to Zero: Why Linearly Decaying
+  the Learning Rate to Zero Works Best for LLMs") find that linear decay to
+  zero beats cosine for LLM pretraining, with the gain growing for longer
+  runs.
+- **An averaging view (from Bergsma et al.):** with AdamW, the weights are
+  roughly an exponential moving average of recent updates, over a window of
+  about 1/(lr·wd) steps. As the LR decays the window grows, so the final
+  weights average over a large share of late training. That works like
+  checkpoint averaging, and linear decay does it smoothly over the whole run.
+
+Cosine stays near the peak longer, then drops quickly at the end. That gives
+it a shorter effective annealing phase, which is why it is slightly behind
+linear at 3e-3.
+
+**Why the ranking flips with LR:** the schedule and the peak LR trade off
+through the area under the LR curve.
+
+- **lr 1e-3 (too low):** more area is needed, and wsd sits at the peak for 80%
+  of the run, so it wins.
+- **lr 1e-2 (too high):** wsd's long stay at the peak is too aggressive
+  (2.997). Linear and cosine start decaying right away, so they cope.
+- **lr 3e-3 (about right):** what matters is how long you anneal, so linear
+  (or wsd0.4) wins.
+
+Weight decay adds a second effect (see schedule × weight decay above). Low wd
+acts as a hidden decay, which helps constant and wsd. Linear already decays
+explicitly, so it prefers higher wd (best at 0.2: 2.918).
+
+**Caveats:**
+
+- **Single runs:** noise at these LRs is about 0.002. Linear beating cosine by
+  0.007 is probably real. Wsd0.4 beating linear by 0.006 is borderline.
+- **Uneven grids:** wsd0.4 and the cosine run with 3% warmup were each tried at
+  only one LR, so their best results are not known.
+
 ### Next experiments
 
 1. **Combine the wins:** lr 1e-2, 9% warmup, β2 0.99, wd from the rule
@@ -476,3 +549,8 @@ schedule by ≤ 0.005.
 5. **bs 512 at lr 8e-3**, and bs 256 with wd 0.4 plus 280 warmup steps.
 6. **Seed repeats** of the top 5 configs before trusting differences under
    0.005.
+7. **Longer WSD decays:** wsd0.6 and wsd0.8 at lr 3e-3. If the trend toward
+   linear continues, the best decay fraction is near 100%, which is linear.
+8. **Linear vs cosine at the best setting** (lr 1e-2, 9% warmup).
+9. **Loss vs current LR during the decay phase:** if the loss falls roughly in
+   proportion to the LR, that confirms the noise-floor picture.
