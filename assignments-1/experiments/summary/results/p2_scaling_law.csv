@@ -31,6 +31,16 @@ c3 bs 1024,5,0.012,1024,1.0,0.0,True,614400000,3.3492,3.3298,model-d5-lr0.012-bs
 c3 bs 1024,6,0.012,1024,1.0,0.0,True,614400000,3.2857,3.2655,model-d6-lr0.012-bs1024-tok614M-warmup0.159-p2-c3-bs1024-v1
 c3 bs 1024,7,0.012,1024,1.0,0.0,True,614400000,3.2255,3.2076,model-d7-lr0.012-bs1024-tok614M-warmup0.159-p2-c3-bs1024-v1
 c3 bs 1024,8,0.012,1024,1.0,0.0,True,614400000,3.2225,3.2043,model-d8-lr0.012-bs1024-tok614M-warmup0.159-p2-c3-bs1024-v1
+c5 repeated data + dropout 0.2,4,0.003,64,16.0,0.2,True,614400000,3.468,3.5371,model-d4-lr0.003-epochs16.0-tok38.4M-dropout0.2-p2-c5-repeated-data-dropout0.2-v1
+c5 repeated data + dropout 0.2,5,0.003,64,16.0,0.2,True,614400000,3.3554,3.3814,model-d5-lr0.003-epochs16.0-tok38.4M-dropout0.2-p2-c5-repeated-data-dropout0.2-v1
+c5 repeated data + dropout 0.2,6,0.003,64,16.0,0.2,True,614400000,3.261,3.2363,model-d6-lr0.003-epochs16.0-tok38.4M-dropout0.2-p2-c5-repeated-data-dropout0.2-v1
+c5 repeated data + dropout 0.2,7,0.003,64,16.0,0.2,True,614400000,3.1917,3.113,model-d7-lr0.003-epochs16.0-tok38.4M-dropout0.2-p2-c5-repeated-data-dropout0.2-v1
+c5 repeated data + dropout 0.2,8,0.003,64,16.0,0.2,True,614400000,3.1514,3.0058,model-d8-lr0.003-epochs16.0-tok38.4M-dropout0.2-p2-c5-repeated-data-dropout0.2-v1
+c6 no qk-norm lr 3e-3,4,0.003,64,1.0,0.0,False,614400000,3.3016,3.2713,model-d4-lr0.003-tok614M-noqknorm-p2-c6-no-qknorm-lr3e-3-v1
+c6 no qk-norm lr 3e-3,5,0.003,64,1.0,0.0,False,614400000,3.1751,3.1453,model-d5-lr0.003-tok614M-noqknorm-p2-c6-no-qknorm-lr3e-3-v1
+c6 no qk-norm lr 3e-3,6,0.003,64,1.0,0.0,False,614400000,3.0836,3.0529,model-d6-lr0.003-tok614M-noqknorm-p2-c6-no-qknorm-lr3e-3-v1
+c6 no qk-norm lr 3e-3,7,0.003,64,1.0,0.0,False,614400000,3.0021,2.9719,model-d7-lr0.003-tok614M-noqknorm-p2-c6-no-qknorm-lr3e-3-v1
+c6 no qk-norm lr 3e-3,8,0.003,64,1.0,0.0,False,614400000,2.9497,2.9206,model-d8-lr0.003-tok614M-noqknorm-p2-c6-no-qknorm-lr3e-3-v1
 constant,4,0.003,64,1.0,0.0,True,614400000,3.415,3.3866,model-d4-lr0.003-tok614M-constant
 constant,5,0.003,64,1.0,0.0,True,614400000,3.2955,3.2644,model-d5-lr0.003-tok614M-constant
 constant,6,0.003,64,1.0,0.0,True,614400000,3.2144,3.1812,model-d6-lr0.003-tok614M-constant

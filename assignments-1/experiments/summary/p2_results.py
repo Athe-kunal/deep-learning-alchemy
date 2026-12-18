@@ -29,6 +29,10 @@ SERIES_BY_TAG = {
     "p2-c2-no-qknorm-lr1e-2-v1": "c2 no qk-norm lr 1e-2",
     "p2-c3-bs1024-v1": "c3 bs 1024",
     "p2-c4-lr3e-2-extension-v1": "lr 3e-2",
+    "p2-c5-repeated-data-dropout0.2-v1": "c5 repeated data + dropout 0.2",
+    "p2-c6-no-qknorm-lr3e-3-v1": "c6 no qk-norm lr 3e-3",
+    "p2-c7-qknorm-lr1e-2-v1": "c7 qk-norm lr 1e-2",
+    "p2-c8-epochs-dropout-v1": "c8 epochs x dropout",
 }
 FIELDS = ["series", "depth", "learning_rate", "batch_size", "num_epochs", "dropout", "qk_norm",
           "tokens_trained", "val_loss", "train_loss", "run"]

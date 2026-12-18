@@ -98,7 +98,54 @@ C3_RUNS = [
 C4_HIGH_LR = "p2-c4-lr3e-2-extension-v1"
 C4_RUNS = [run(C4_HIGH_LR, depth, learning_rate=0.03) for depth in (10, 11)]
 
-# Pick which parts to launch. "a" is finished; leave it out so it is not rerun.
+# c5. Repeated data + dropout 0.2: same 38M unique tokens x 16 epochs as c1.
+#     Single-epoch dropout only cost loss (+0.17 -> +0.11, no overfitting to
+#     fix). c1 overfits hard (val - train +0.22 at d4 -> +1.05 at d8), so here
+#     dropout has something to regularize. Compare against c1 depth by depth.
+C5_REPEAT_DROPOUT = "p2-c5-repeated-data-dropout0.2-v1"
+C5_RUNS = [
+    run(C5_REPEAT_DROPOUT, depth, num_train_sequences=37_500, num_epochs=16.0, dropout=0.2)
+    for depth in range(4, 9)
+]
+
+# c6. No QK-norm at the baseline lr 3e-3. c2 changed two things (no QK-norm
+#     AND lr 3e-3 -> 1e-2); this isolates removing QK-norm. Compare with the
+#     baseline (QK-norm, lr 3e-3) and c2 (no QK-norm, lr 1e-2).
+C6_NO_QK_NORM_BASE_LR = "p2-c6-no-qknorm-lr3e-3-v1"
+C6_RUNS = [run(C6_NO_QK_NORM_BASE_LR, depth, qk_norm=False) for depth in range(4, 9)]
+
+# c7. QK-norm at lr 1e-2: the last cell of the QK-norm x lr 2x2
+#     (baseline = QK-norm lr 3e-3, c6 = none lr 3e-3, c2 = none lr 1e-2).
+#     d8 at lr 1e-2 with 1% warmup already exists from p1 (lr-tuning-v1).
+C7_QK_NORM_HIGH_LR = "p2-c7-qknorm-lr1e-2-v1"
+C7_RUNS = [run(C7_QK_NORM_HIGH_LR, depth, learning_rate=1e-2) for depth in range(4, 8)]
+
+# c8. Epochs x dropout at d8, total tokens fixed at 614M. More repetition =
+#     fewer unique tokens. Already have: 1 epoch (baseline 2.926, dropout 0.2
+#     3.062) and 16 epochs (c1 3.519, c5 dropout 0.2 3.151). Question: does the
+#     best dropout rate rise as data repeats more?
+C8_EPOCHS_DROPOUT = "p2-c8-epochs-dropout-v1"
+C8_EPOCH_SEQUENCES = {4: 150_000, 16: 37_500, 64: 9_375}  # x epochs = 600k sequences
+
+
+def epochs_dropout_run(epochs, dropout):
+    return run(C8_EPOCHS_DROPOUT, 8, num_train_sequences=C8_EPOCH_SEQUENCES[epochs],
+               num_epochs=float(epochs), dropout=dropout)
+
+
+C8_RUNS = [
+    epochs_dropout_run(64, 0.0),
+    epochs_dropout_run(64, 0.2),
+    epochs_dropout_run(4, 0.0),
+    epochs_dropout_run(4, 0.2),
+    epochs_dropout_run(16, 0.4),
+    epochs_dropout_run(64, 0.4),
+]
+
+# Pick which parts to launch. c5 and c6 were launched on 2026-12-18 (that
+# process read LAUNCH_PARTS = ("c5", "c6") at start); c7 is next. a..c4 are
+# finished and most of their checkpoints were deleted, so relaunching them
+# would retrain from scratch.
 PARTS = {
     "a": A_RUNS,
     "a-ext": A_EXTENSION_RUNS,
@@ -108,8 +155,12 @@ PARTS = {
     "c2": C2_RUNS,
     "c3": C3_RUNS,
     "c4": C4_RUNS,
+    "c5": C5_RUNS,
+    "c6": C6_RUNS,
+    "c7": C7_RUNS,
+    "c8": C8_RUNS,
 }
-LAUNCH_PARTS = ("a-ext", "b1", "b2", "c1", "c2", "c3", "c4")
+LAUNCH_PARTS = ("c7",)
 RUNS = [config for part in LAUNCH_PARTS for config in PARTS[part]]
 
 

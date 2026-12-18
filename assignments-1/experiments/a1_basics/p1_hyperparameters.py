@@ -143,10 +143,25 @@ QUIZ_RUNS = [
     run(QUIZ_CHECK, batch_size=128, learning_rate=1e-3, warmup_percent=0.01),
 ]
 
+# Quiz check: the medium example question on p. 7 of a1_basics.pdf. Peak lr 9e-3
+# and wd 1.0 (lr x wd x steps ~ 84, far above the 3-10 that worked), same
+# 600k-sequence budget. Rank A (wsd0.2, no warmup), B (wsd0.2, 20% warmup),
+# C (linear, 10% warmup). Prediction #14 in predictions.md: C < B < A.
+# ---------------------------------------------------------------------------
+QUIZ_MEDIUM = "quiz-medium-v1"
+QUIZ_MEDIUM_RUNS = [
+    run(QUIZ_MEDIUM, learning_rate=9e-3, weight_decay=1.0, lr_schedule="wsd0.2", warmup_percent=0.0),  # A
+    run(QUIZ_MEDIUM, learning_rate=9e-3, weight_decay=1.0, lr_schedule="wsd0.2", warmup_percent=0.2),  # B
+    run(QUIZ_MEDIUM, learning_rate=9e-3, weight_decay=1.0, lr_schedule="linear", warmup_percent=0.1),  # C
+]
+
 # Pick which parts to launch. Each part queues on the GPUs given with --gpus.
-# a, b and c are finished; force_run=True would retrain them if relaunched.
-PARTS = {"a": A_RUNS, "b": B_RUNS, "c": C_RUNS, "quiz": QUIZ_RUNS}
-LAUNCH_PARTS = ("quiz",)
+# a, b, c and quiz are finished; force_run=True would retrain them if relaunched.
+# quiz-medium A and B finished; C was interrupted before its first checkpoint,
+# so only C is relaunched (force_run=True would retrain A and B too).
+PARTS = {"a": A_RUNS, "b": B_RUNS, "c": C_RUNS, "quiz": QUIZ_RUNS, "quiz-medium": QUIZ_MEDIUM_RUNS,
+         "quiz-medium-c": QUIZ_MEDIUM_RUNS[2:]}
+LAUNCH_PARTS = ("quiz-medium-c",)
 RUNS = [config for part in LAUNCH_PARTS for config in PARTS[part]]
 
 # Finished runs, kept for reference (force_run=True would retrain them):

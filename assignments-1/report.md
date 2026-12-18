@@ -612,3 +612,20 @@ Fit on d4–d9, then train d10 and d11 and compare.
 - **bs 1024:** only 585 optimizer steps. The gap to baseline grows from +0.16 (d4) to +0.30 (d8): the step budget, not model size, sets the loss.
 
 **Takeaway:** a small-model fit extrapolates well only if the recipe stays well-tuned and data-unconstrained at every size. Each of the breaking interventions looks harmless at d4–d5.
+
+### Follow-ups: dropout on repeated data (c5), QK-norm at the baseline lr (c6) (2026-12-18)
+
+Figure: `plots/scaling_law_p2.png`, panels F–I. Predictions are scored in `predictions.md` (#11–#13).
+
+| Depth | d4 | d5 | d6 | d7 | d8 |
+|---|---|---|---|---|---|
+| baseline (fresh data, QK-norm, lr 3e-3) | 3.291 | 3.154 | 3.057 | 2.985 | 2.926 |
+| c1: 38M × 16 epochs | 3.394 | 3.346 | 3.364 | 3.429 | 3.519 |
+| c5: 38M × 16 epochs + dropout 0.2 | 3.468 | 3.355 | 3.261 | 3.192 | 3.151 |
+| c5 − c1 | +0.074 | +0.010 | −0.103 | −0.237 | −0.367 |
+| c6: no QK-norm, lr 3e-3 | 3.302 | 3.175 | 3.084 | 3.002 | 2.950 |
+| c6 − baseline | +0.011 | +0.021 | +0.027 | +0.018 | +0.024 |
+| c2: no QK-norm, lr 1e-2 | 3.300 | 3.259 | 3.815 | 3.987 | 4.165 |
+
+- **Dropout fixes the broken law on repeated data.** With dropout, loss falls with depth again, while c1's best depth was d5. Dropout costs loss when there is little overfitting (d4) and pays off once c1's val − train gap is above about 0.4 (d6+). This is the setting where dropout belongs. On single-epoch data (panel E), it only ever cost loss.
+- **QK-norm alone is a small effect at lr 3e-3:** 0.01–0.03 at every depth, with no instability. c2's collapse needs both no QK-norm and a high lr. QK-norm stops the attention logits from growing, and they grow faster with a higher lr and a wider model. c7 (QK-norm at lr 1e-2, d4–d7) completes the 2×2.

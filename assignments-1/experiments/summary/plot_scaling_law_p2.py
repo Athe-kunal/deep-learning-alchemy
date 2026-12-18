@@ -43,7 +43,20 @@ LABELS = {
     "c1 repeated data": "38M tokens × 16 epochs",
     "c2 no qk-norm lr 1e-2": "no QK-norm, lr 1e-2",
     "c3 bs 1024": "bs 1024, lr 1.2e-2",
+    "c5 repeated data + dropout 0.2": "38M × 16 epochs + dropout 0.2",
+    "c6 no qk-norm lr 3e-3": "no QK-norm, lr 3e-3",
+    "c7 qk-norm lr 1e-2": "QK-norm, lr 1e-2",
 }
+# The 8 slots are used up, so a variant shares its parent's hue and is drawn
+# dashed with hollow markers (composite encoding, never a 9th generated hue).
+VARIANT_OF = {
+    "c5 repeated data + dropout 0.2": "c1 repeated data",
+    "c6 no qk-norm lr 3e-3": "c2 no qk-norm lr 1e-2",
+    "c7 qk-norm lr 1e-2": "baseline",
+}
+COLORS.update({key: COLORS[parent] for key, parent in VARIANT_OF.items()})
+# d8, QK-norm, lr 1e-2 already exists from p1, so c7 only trains d4-d7.
+P1_D8_LR1E2 = {"depth": 8, "val_loss": 2.950, "run": "model-d8-lr0.01-tok614M-lr-tuning-v1"}
 
 
 def load():
@@ -73,6 +86,14 @@ def depth_axis(ax, depths):
 def dot(ax, x, y, color, label=None, hollow=False, size=40):
     ax.scatter(x, y, s=size, zorder=4, label=label, linewidth=2.0 if hollow else 1.5,
                facecolor="white" if hollow else color, edgecolor=color if hollow else "white")
+
+
+def series(ax, key, x, y, label=None):
+    """Line + markers in the series' fixed style (variants dashed and hollow)."""
+    variant = key in VARIANT_OF
+    ax.plot(x, y, color=COLORS[key], linewidth=1.6, zorder=2, linestyle=(0, (4, 3)) if variant else "-")
+    dot(ax, x, y, COLORS[key], label if label is not None else LABELS[key], hollow=variant,
+        size=50 if variant else 40)
 
 
 def note(ax, text):
@@ -195,31 +216,113 @@ def panel_dropout_gap(ax, rows):
 
 def panel_overfit(ax, rows):
     print("\nF. val - train gap")
-    for key in ("baseline", "c1 repeated data"):
-        pts = [r for r in rows[key] if r["depth"] <= 8]
+    for key in ("baseline", "c1 repeated data", "c5 repeated data + dropout 0.2"):
+        pts = [r for r in rows.get(key, []) if r["depth"] <= 8]
+        if not pts:
+            continue
         c = compute([r["depth"] for r in pts])
         gap = [r["val_loss"] - r["train_loss"] for r in pts]
-        ax.plot(c, gap, color=COLORS[key], linewidth=1.6, zorder=2)
-        dot(ax, c, gap, COLORS[key], LABELS[key])
+        series(ax, key, c, gap)
         print(f"  {key:<20} " + ", ".join(f"d{r['depth']} {v:+.3f}" for r, v in zip(pts, gap)))
     ax.axhline(0, color=GRID, linewidth=1.2, zorder=1)
     depth_axis(ax, [4, 5, 6, 7, 8])
     ax.set_ylabel("Val − train loss", fontsize=9, color=TEXT_MUTED)
     ax.legend(frameon=False, fontsize=8.5, loc="upper left")
     title(ax, "F. Why repeated data breaks it: overfitting")
-    note(ax, "Train loss = mean of the last 50 logged steps.\nBigger models memorise the 38M tokens faster.")
+    note(ax, "Train loss = mean of the last 50 logged steps. Dropout is on during\n"
+             "training only, so the dropout run's train loss is inflated.")
+
+
+def panel_repeat_dropout(ax, rows):
+    print("\nG. repeated data: dropout vs none")
+    for key in ("baseline", "c1 repeated data", "c5 repeated data + dropout 0.2"):
+        pts = [r for r in rows.get(key, []) if r["depth"] <= 8]
+        if not pts:
+            continue
+        series(ax, key, compute([r["depth"] for r in pts]), [r["val_loss"] for r in pts])
+        print(f"  {key:<32} " + "  ".join(f"d{r['depth']} {r['val_loss']:.3f}" for r in pts))
+    c1 = {r["depth"]: r["val_loss"] for r in rows["c1 repeated data"]}
+    c5 = {r["depth"]: r["val_loss"] for r in rows.get("c5 repeated data + dropout 0.2", [])}
+    diffs = ", ".join(f"d{d} {c5[d] - c1[d]:+.3f}" for d in sorted(c5) if d in c1)
+    print(f"  dropout - no dropout: {diffs}")
+    depth_axis(ax, [4, 5, 6, 7, 8])
+    ax.set_ylabel("Final validation loss", fontsize=9, color=TEXT_MUTED)
+    ax.legend(frameon=False, fontsize=8.5, loc="lower left")
+    title(ax, "G. Does dropout help once data repeats?")
+    note(ax, f"Dropout − no dropout (repeated data):\n{diffs}.")
+
+
+def qk_points(rows):
+    c7 = list(rows.get("c7 qk-norm lr 1e-2", []))
+    if not any(r["depth"] == 8 for r in c7):
+        c7.append(P1_D8_LR1E2)
+    return {
+        "baseline": [r for r in rows["baseline"] if r["depth"] <= 8],
+        "c6 no qk-norm lr 3e-3": rows.get("c6 no qk-norm lr 3e-3", []),
+        "c7 qk-norm lr 1e-2": sorted(c7, key=lambda r: r["depth"]),
+        "c2 no qk-norm lr 1e-2": rows["c2 no qk-norm lr 1e-2"],
+    }
+
+
+def panel_qk_norm(ax, rows):
+    print("\nH. QK-norm x lr")
+    for key, pts in qk_points(rows).items():
+        if not pts:
+            continue
+        series(ax, key, compute([r["depth"] for r in pts]), [r["val_loss"] for r in pts])
+        print(f"  {key:<24} " + "  ".join(f"d{r['depth']} {r['val_loss']:.3f}" for r in pts))
+    depth_axis(ax, [4, 5, 6, 7, 8])
+    ax.set_ylabel("Final validation loss", fontsize=9, color=TEXT_MUTED)
+    ax.legend(frameon=False, fontsize=8.5, loc="upper left")
+    title(ax, "H. QK-norm × learning rate")
+    have_c7 = len(qk_points(rows)["c7 qk-norm lr 1e-2"]) > 1
+    note(ax, "Dashed, hollow = new runs: no QK-norm at lr 3e-3; QK-norm at lr 1e-2.\n"
+             + ("" if have_c7 else "QK-norm lr 1e-2: only d8 so far (p1 run); c7 adds d4–d7."))
+
+
+def panel_qk_cost(ax, rows):
+    groups = qk_points(rows)
+    print("\nI. cost of removing QK-norm")
+    for (with_key, without_key, color_key, label) in (
+        ("baseline", "c6 no qk-norm lr 3e-3", "c6 no qk-norm lr 3e-3", "at lr 3e-3"),
+        ("c7 qk-norm lr 1e-2", "c2 no qk-norm lr 1e-2", "c2 no qk-norm lr 1e-2", "at lr 1e-2"),
+    ):
+        with_norm = {r["depth"]: r["val_loss"] for r in groups[with_key]}
+        pts = [(r["depth"], r["val_loss"] - with_norm[r["depth"]]) for r in groups[without_key]
+               if r["depth"] in with_norm]
+        if not pts:
+            continue
+        series(ax, color_key, compute([d for d, _ in pts]), [g for _, g in pts], label)
+        for d, gap in pts:
+            ax.annotate(f"{gap:+.3f}", (compute(d), gap), xytext=(0, 8), textcoords="offset points",
+                        ha="center", fontsize=8, color=TEXT)
+        print(f"  {label}: " + ", ".join(f"d{d} {g:+.3f}" for d, g in pts))
+    ax.set_yscale("log")
+    ax.set_ylim(0.005, 3)
+    ax.set_yticks([0.01, 0.03, 0.1, 0.3, 1.0])
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"+{v:g}"))
+    ax.yaxis.set_minor_locator(mticker.NullLocator())
+    depth_axis(ax, [4, 5, 6, 7, 8])
+    ax.set_ylabel("No QK-norm − QK-norm val loss (log)", fontsize=9, color=TEXT_MUTED)
+    ax.legend(frameon=False, fontsize=8.5, loc="upper left")
+    title(ax, "I. Cost of removing QK-norm vs depth")
+    note(ax, "Positive = removing QK-norm hurts. Same lr on both sides of each difference.\n"
+             "Log scale, so a 0.01 gap and a 1.0 gap both show.")
 
 
 def main() -> None:
     rows = load()
-    fig, axes = plt.subplots(2, 3, figsize=(20, 12))
-    fig.subplots_adjust(wspace=0.28, hspace=0.55)
+    fig, axes = plt.subplots(3, 3, figsize=(20, 18))
+    fig.subplots_adjust(wspace=0.28, hspace=0.6)
     panel_extrapolation(axes[0, 0], rows)
     panel_width_lr(axes[0, 1], rows)
     panel_data(axes[0, 2], rows)
     panel_breaks(axes[1, 0], rows)
     panel_dropout_gap(axes[1, 1], rows)
     panel_overfit(axes[1, 2], rows)
+    panel_repeat_dropout(axes[2, 0], rows)
+    panel_qk_norm(axes[2, 1], rows)
+    panel_qk_cost(axes[2, 2], rows)
     for ax in axes.flat:
         style_axes(ax)
     PLOT_DIR.mkdir(parents=True, exist_ok=True)
