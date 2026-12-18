@@ -554,3 +554,61 @@ explicitly, so it prefers higher wd (best at 0.2: 2.918).
 8. **Linear vs cosine at the best setting** (lr 1e-2, 9% warmup).
 9. **Loss vs current LR during the decay phase:** if the loss falls roughly in
    proportion to the LR, that confirms the noise-floor picture.
+
+## Scaling-law reliability: p2 (as of 2026-12-17)
+
+Source: `experiments/a1_basics/p2_scaling_law_reliability.py`, 54 finished runs.
+
+- **Final numbers:** `experiments/summary/results/p2_scaling_law.csv`, written by `experiments.summary.p2_results`.
+- **Figures:**
+  - `plots/scaling_law.png`: the original four recipes, d4–d9.
+  - `plots/scaling_law_steps.png`: how the fit works.
+  - `plots/scaling_law_p2.png`: the extension runs below.
+
+All runs use width = 64·depth and 614M training tokens unless stated. Each fit is L = a·C^(−α) + ε, with C = (depth/8)³.
+
+### (a) Pre-registered extrapolation to d10, d11
+
+Fit on d4–d9, then train d10 and d11 and compare.
+
+| Recipe | d10 measured | d10 predicted | d11 measured | d11 predicted | Error d10, d11 |
+|---|---|---|---|---|---|
+| baseline (lr 3e-3) | 2.849 | 2.844 | 2.810 | 2.813 | +0.005, −0.003 |
+| dropout 0.2 | 2.954 | 2.947 | 2.916 | 2.899 | +0.007, +0.017 |
+| lr 3e-2 | 2.962 | 2.985 | 2.928 | 2.969 | −0.022, −0.041 |
+
+- **Baseline:** the d10 prediction (2.844) was written down before the run, and it held to within 0.005. This fits well inside the near-optimal ε band (2.25–2.45), so short extrapolations are safe even though ε itself is poorly pinned down.
+- **Dropout:** its fit was already unreliable (ε ≈ 0.07, an implausible floor). It is now starting to under-predict the loss at d11.
+- **lr 3e-2:** the fit read the d8–d9 flattening as an approaching floor (ε = 2.86). The bigger models then did better than predicted. A recipe that is mistuned at some sizes gives a fit that reflects the mistuning, not the scaling.
+
+### Dropout penalty vs depth
+
+| Depth | d4 | d5 | d6 | d7 | d8 | d9 | d10 | d11 |
+|---|---|---|---|---|---|---|---|---|
+| Dropout − baseline | +0.156 | +0.170 | +0.158 | +0.144 | +0.136 | +0.118 | +0.105 | +0.106 |
+
+- The penalty shrinks from d5 to d10, then stalls at d11. One flat point is not yet a plateau.
+- Dropout never helps here. Every run sees each token once, so there is no overfitting to fix: baseline val − train stays at about +0.03 at every depth.
+
+### (b) Changes expected to bend the slope but keep a power law
+
+- **Width-scaled LR (lr = 3e-3·8/depth):** α moves from 0.240 to 0.233, and loss changes by at most 0.006 at any depth. The fixed lr 3e-3 is already near-optimal across d4–d9, so this intervention barely changes the law.
+- **Data scaling at d8 (38M → 614M fresh tokens):**
+  - The fit gives L ≈ 0.09·(D/614M)^(−1.03) + 2.85.
+  - The 38M run (586 steps, loss 4.40) dominates the fit, and the residuals reach 0.057. Treat β and ε as rough.
+  - Halving the tokens from 614M to 307M costs 0.13 loss.
+
+### (c) Interventions that break the law (d4–d8)
+
+| Intervention | d4 | d5 | d6 | d7 | d8 | How it breaks |
+|---|---|---|---|---|---|---|
+| baseline | 3.291 | 3.154 | 3.057 | 2.985 | 2.926 | — |
+| 38M tokens × 16 epochs | 3.394 | 3.346 | 3.364 | 3.429 | 3.519 | Best at d5, then larger is worse |
+| no QK-norm, lr 1e-2 | 3.300 | 3.259 | 3.815 | 3.987 | 4.165 | Fine to d5, then instability jumps the loss |
+| bs 1024, lr 1.2e-2 | 3.449 | 3.349 | 3.286 | 3.225 | 3.223 | Flattens at d7–d8 |
+
+- **Repeated data:** val − train grows from +0.22 (d4) to +1.05 (d8), so bigger models memorise the 38M tokens faster. Data, not parameters, becomes the limit.
+- **No QK-norm at high LR:** the small models hide the problem. The gap to baseline is +0.01 at d4 and +0.10 at d5, then +1.24 at d8.
+- **bs 1024:** only 585 optimizer steps. The gap to baseline grows from +0.16 (d4) to +0.30 (d8): the step budget, not model size, sets the loss.
+
+**Takeaway:** a small-model fit extrapolates well only if the recipe stays well-tuned and data-unconstrained at every size. Each of the breaking interventions looks harmless at d4–d5.

@@ -1,0 +1,55 @@
+series,depth,learning_rate,batch_size,num_epochs,dropout,qk_norm,tokens_trained,val_loss,train_loss,run
+b1 width-scaled lr,4,0.006,64,1.0,0.0,True,614400000,3.2848,3.2546,model-d4-lr0.006-tok614M-p2-b1-width-lr-v1
+b1 width-scaled lr,5,0.0048,64,1.0,0.0,True,614400000,3.1511,3.1214,model-d5-lr0.0048-tok614M-p2-b1-width-lr-v1
+b1 width-scaled lr,6,0.004,64,1.0,0.0,True,614400000,3.0556,3.0249,model-d6-lr0.004-tok614M-p2-b1-width-lr-v1
+b1 width-scaled lr,7,0.003429,64,1.0,0.0,True,614400000,2.9812,2.9515,model-d7-lr0.003429-tok614M-p2-b1-width-lr-v1
+b1 width-scaled lr,9,0.002667,64,1.0,0.0,True,614400000,2.8821,2.8537,model-d9-lr0.002667-tok614M-p2-b1-width-lr-v1
+b2 data scaling,8,0.003,64,0.0625,0.0,True,38400000,4.3993,4.3716,model-d8-lr0.003-epochs0.0625-tok614M-p2-b2-data-scaling-v1
+b2 data scaling,8,0.003,64,0.125,0.0,True,76800000,3.5494,3.5205,model-d8-lr0.003-epochs0.125-tok614M-p2-b2-data-scaling-v1
+b2 data scaling,8,0.003,64,0.25,0.0,True,153600000,3.2324,3.2049,model-d8-lr0.003-epochs0.25-tok614M-p2-b2-data-scaling-v1
+b2 data scaling,8,0.003,64,0.5,0.0,True,307200000,3.0591,3.0239,model-d8-lr0.003-epochs0.5-tok614M-p2-b2-data-scaling-v1
+baseline,4,0.003,64,1.0,0.0,True,614400000,3.2905,3.2603,model-d4-lr0.003-tok614M
+baseline,5,0.003,64,1.0,0.0,True,614400000,3.154,3.1234,model-d5-lr0.003-tok614M
+baseline,6,0.003,64,1.0,0.0,True,614400000,3.057,3.0263,model-d6-lr0.003-tok614M
+baseline,7,0.003,64,1.0,0.0,True,614400000,2.9846,2.9554,model-d7-lr0.003-tok614M
+baseline,8,0.003,64,1.0,0.0,True,614400000,2.9256,2.8969,model-d8-lr0.003-tok614M
+baseline,9,0.003,64,1.0,0.0,True,614400000,2.8833,2.8548,model-d9-lr0.003-tok614M
+baseline,10,0.003,64,1.0,0.0,True,614400000,2.8491,2.821,model-d10-lr0.003-tok614M-p2-a-extrapolation-v1
+baseline,11,0.003,64,1.0,0.0,True,614400000,2.8101,2.7839,model-d11-lr0.003-tok614M-p2-a-extrapolation-v1
+c1 repeated data,4,0.003,64,16.0,0.0,True,614400000,3.3936,3.1762,model-d4-lr0.003-epochs16.0-tok38.4M-p2-c1-repeated-data-v1
+c1 repeated data,5,0.003,64,16.0,0.0,True,614400000,3.3456,2.9843,model-d5-lr0.003-epochs16.0-tok38.4M-p2-c1-repeated-data-v1
+c1 repeated data,6,0.003,64,16.0,0.0,True,614400000,3.3642,2.807,model-d6-lr0.003-epochs16.0-tok38.4M-p2-c1-repeated-data-v1
+c1 repeated data,7,0.003,64,16.0,0.0,True,614400000,3.4286,2.6377,model-d7-lr0.003-epochs16.0-tok38.4M-p2-c1-repeated-data-v1
+c1 repeated data,8,0.003,64,16.0,0.0,True,614400000,3.5189,2.4646,model-d8-lr0.003-epochs16.0-tok38.4M-p2-c1-repeated-data-v1
+c2 no qk-norm lr 1e-2,4,0.01,64,1.0,0.0,False,614400000,3.3002,3.2704,model-d4-lr0.01-tok614M-noqknorm-p2-c2-no-qknorm-lr1e-2-v1
+c2 no qk-norm lr 1e-2,5,0.01,64,1.0,0.0,False,614400000,3.2588,3.2297,model-d5-lr0.01-tok614M-noqknorm-p2-c2-no-qknorm-lr1e-2-v1
+c2 no qk-norm lr 1e-2,6,0.01,64,1.0,0.0,False,614400000,3.8151,3.7914,model-d6-lr0.01-tok614M-noqknorm-p2-c2-no-qknorm-lr1e-2-v1
+c2 no qk-norm lr 1e-2,7,0.01,64,1.0,0.0,False,614400000,3.9867,3.959,model-d7-lr0.01-tok614M-noqknorm-p2-c2-no-qknorm-lr1e-2-v1
+c2 no qk-norm lr 1e-2,8,0.01,64,1.0,0.0,False,614400000,4.165,4.1371,model-d8-lr0.01-tok614M-noqknorm-p2-c2-no-qknorm-lr1e-2-v1
+c3 bs 1024,4,0.012,1024,1.0,0.0,True,614400000,3.4491,3.4276,model-d4-lr0.012-bs1024-tok614M-warmup0.159-p2-c3-bs1024-v1
+c3 bs 1024,5,0.012,1024,1.0,0.0,True,614400000,3.3492,3.3298,model-d5-lr0.012-bs1024-tok614M-warmup0.159-p2-c3-bs1024-v1
+c3 bs 1024,6,0.012,1024,1.0,0.0,True,614400000,3.2857,3.2655,model-d6-lr0.012-bs1024-tok614M-warmup0.159-p2-c3-bs1024-v1
+c3 bs 1024,7,0.012,1024,1.0,0.0,True,614400000,3.2255,3.2076,model-d7-lr0.012-bs1024-tok614M-warmup0.159-p2-c3-bs1024-v1
+c3 bs 1024,8,0.012,1024,1.0,0.0,True,614400000,3.2225,3.2043,model-d8-lr0.012-bs1024-tok614M-warmup0.159-p2-c3-bs1024-v1
+constant,4,0.003,64,1.0,0.0,True,614400000,3.415,3.3866,model-d4-lr0.003-tok614M-constant
+constant,5,0.003,64,1.0,0.0,True,614400000,3.2955,3.2644,model-d5-lr0.003-tok614M-constant
+constant,6,0.003,64,1.0,0.0,True,614400000,3.2144,3.1812,model-d6-lr0.003-tok614M-constant
+constant,7,0.003,64,1.0,0.0,True,614400000,3.152,3.1216,model-d7-lr0.003-tok614M-constant
+constant,8,0.003,64,1.0,0.0,True,614400000,3.0976,3.0676,model-d8-lr0.003-tok614M-constant
+constant,9,0.003,64,1.0,0.0,True,614400000,3.0576,3.0299,model-d9-lr0.003-tok614M-constant
+dropout 0.2,4,0.003,64,1.0,0.2,True,614400000,3.4468,3.5681,model-d4-lr0.003-tok614M-dropout0.2
+dropout 0.2,5,0.003,64,1.0,0.2,True,614400000,3.3237,3.4259,model-d5-lr0.003-tok614M-dropout0.2
+dropout 0.2,6,0.003,64,1.0,0.2,True,614400000,3.2153,3.3015,model-d6-lr0.003-tok614M-dropout0.2
+dropout 0.2,7,0.003,64,1.0,0.2,True,614400000,3.1288,3.204,model-d7-lr0.003-tok614M-dropout0.2
+dropout 0.2,8,0.003,64,1.0,0.2,True,614400000,3.062,3.1249,model-d8-lr0.003-tok614M-dropout0.2
+dropout 0.2,9,0.003,64,1.0,0.2,True,614400000,3.0015,3.0574,model-d9-lr0.003-tok614M-dropout0.2
+dropout 0.2,10,0.003,64,1.0,0.2,True,614400000,2.9539,3.0022,model-d10-lr0.003-tok614M-dropout0.2-p2-a-extrapolation-v1
+dropout 0.2,11,0.003,64,1.0,0.2,True,614400000,2.9161,2.9574,model-d11-lr0.003-tok614M-dropout0.2-p2-a-extrapolation-v1
+lr 3e-2,4,0.03,64,1.0,0.0,True,614400000,3.3169,3.2873,model-d4-lr0.03-tok614M
+lr 3e-2,5,0.03,64,1.0,0.0,True,614400000,3.2097,3.1788,model-d5-lr0.03-tok614M
+lr 3e-2,6,0.03,64,1.0,0.0,True,614400000,3.1095,3.0808,model-d6-lr0.03-tok614M
+lr 3e-2,7,0.03,64,1.0,0.0,True,614400000,3.0597,3.0301,model-d7-lr0.03-tok614M
+lr 3e-2,8,0.03,64,1.0,0.0,True,614400000,3.0281,2.9987,model-d8-lr0.03-tok614M
+lr 3e-2,9,0.03,64,1.0,0.0,True,614400000,3.0099,2.9803,model-d9-lr0.03-tok614M
+lr 3e-2,10,0.03,64,1.0,0.0,True,614400000,2.9622,2.9336,model-d10-lr0.03-tok614M-p2-c4-lr3e-2-extension-v1
+lr 3e-2,11,0.03,64,1.0,0.0,True,614400000,2.9283,2.8996,model-d11-lr0.03-tok614M-p2-c4-lr3e-2-extension-v1
