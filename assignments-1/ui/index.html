@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assignment 1 · Predictions vs results</title>
+<style>
+  :root {
+    --text: #191919; --muted: #666; --line: #e6e6e6; --bg: #fafaf8; --card: #fff;
+    --accent: #257de0; --accent-soft: #eef4fc; --pred: #f47230; --pred-soft: #fff4ec;
+    --good: #008a17; --good-soft: #e9f6ec; --bad: #d03b3b; --bad-soft: #fdeeee;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1150px; margin: 0 auto; padding: 10px 24px; display: flex; align-items: center; gap: 12px; }
+  .bar h1 { font-size: 16px; font-weight: 600; margin: 0; flex: 1; white-space: nowrap; }
+  .bar select { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; max-width: 320px; min-width: 0; }
+  .bar button, .counter { white-space: nowrap; }
+  .counter { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  button { font: inherit; font-size: 15px; cursor: pointer; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 6px 14px; }
+  button:hover:not(:disabled) { border-color: #bbb; }
+  button:disabled { opacity: .35; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #1d6ac2; }
+  main { max-width: 1150px; margin: 0 auto; padding: 24px 24px 80px; }
+  .meta { display: flex; gap: 10px; align-items: center; font-size: 14px; color: var(--muted); }
+  .tag { background: var(--accent-soft); color: var(--accent); padding: 2px 10px; border-radius: 999px; font-weight: 600; }
+  h2 { font-size: 30px; line-height: 1.2; margin: 8px 0 14px; }
+  .handout { background: var(--card); border: 1px solid var(--line); border-left: 4px solid #bbb; border-radius: 10px; padding: 12px 20px; }
+  .handout h3, .card h3, .panel h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  pre { background: #f6f6f4; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13.5px; line-height: 1.45; overflow-x: auto; margin: 8px 0; }
+  .steps { display: flex; align-items: center; gap: 10px; margin: 22px 0 14px; }
+  .dot { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--muted); }
+  .dot b { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--line); font-size: 13px; }
+  .dot.on { color: var(--text); font-weight: 600; }
+  .dot.on b { border-color: var(--accent); background: var(--accent); color: #fff; }
+  .arrow { color: #bbb; }
+  .steps .spacer { flex: 1; }
+  .card, .panel { border-radius: 10px; padding: 16px 20px; margin-bottom: 16px; border: 1px solid var(--line); background: var(--card); }
+  .card { border-left: 4px solid var(--pred); }
+  .card.result { border-left-color: var(--accent); }
+  .qhead { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+  .qnum { font-weight: 700; font-size: 18px; }
+  .ref { font-size: 13px; color: var(--muted); }
+  .qhead .badge { margin-left: auto; font-size: 15px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .qhead .badge span { font-size: 22px; }
+  .answer { margin-top: 10px; }
+  .label { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); min-width: 110px; }
+  .row { display: flex; align-items: center; gap: 14px; margin: 8px 0; }
+  .ranks { display: flex; align-items: flex-start; gap: 8px; }
+  .box { width: 46px; height: 46px; border: 2px solid #bbb; border-radius: 6px; display: grid; place-items: center; font-weight: 700; font-size: 20px; background: #fff; }
+  .box.empty { color: #ccc; font-weight: 400; }
+  .box.ok { border-color: var(--good); background: var(--good-soft); }
+  .box.no { border-color: var(--bad); background: var(--bad-soft); }
+  .box.res { border-color: var(--accent); background: var(--accent-soft); }
+  .slot { display: flex; flex-direction: column; align-items: center; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .lt { font-size: 22px; color: var(--muted); padding-top: 8px; }
+  .legend { font-size: 15px; margin: 4px 0 2px; }
+  .legend div { margin: 2px 0; }
+  .opts { margin: 6px 0; }
+  .opt { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 6px; margin: 2px 0; border: 1px solid transparent; }
+  .opt .tick { width: 22px; height: 22px; border: 2px solid #bbb; border-radius: 4px; display: grid; place-items: center; font-size: 15px; font-weight: 700; flex: none; background: #fff; }
+  .opt.picked .tick { border-color: var(--pred); color: var(--pred); }
+  .opt.correct { background: var(--good-soft); border-color: #bfe3c7; }
+  .opt.correct .tick { border-color: var(--good); color: var(--good); }
+  .opt.wrong { background: var(--bad-soft); border-color: #f1c4c4; }
+  .opt.wrong .tick { border-color: var(--bad); color: var(--bad); }
+  .opt .why { margin-left: auto; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .opt b { min-width: 18px; }
+  .opts.live .opt { cursor: pointer; }
+  .opts.live .opt:hover { border-color: var(--line); background: #fafafa; }
+  .numgrid { display: grid; grid-template-columns: 110px 1fr; gap: 6px 14px; align-items: baseline; margin-top: 8px; }
+  .claims { margin: 8px 0; }
+  .claim { display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .claim:last-child { border-bottom: 0; }
+  .claim .v { width: 26px; flex: none; }
+  .claim .r { margin-left: auto; color: var(--muted); font-size: 15px; text-align: right; }
+  .reason { font-size: 15px; color: #444; background: var(--pred-soft); border-radius: 6px; padding: 6px 12px; margin-top: 8px; }
+  .empty-note { color: var(--muted); font-style: italic; font-size: 15px; margin-top: 8px; }
+  .note-text { font-size: 15.5px; margin-top: 10px; }
+  .picker { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .picker button { font-size: 18px; padding: 1px 8px; }
+  .picker button.sel { border-color: var(--accent); background: var(--accent-soft); }
+  table { border-collapse: collapse; margin: 8px 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--line); padding: 5px 14px 5px 0; text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  ul { margin: 6px 0; padding-left: 22px; } li { margin: 3px 0; }
+  p { margin: 6px 0; }
+  code { background: #f1f1ef; padding: 1px 5px; border-radius: 4px; font-size: .9em; }
+  figure { margin: 12px 0 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  figure img { width: 100%; max-width: 900px; display: block; margin: 0 auto; cursor: zoom-in; }
+  .notes { margin-top: 8px; }
+  .note { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+  .note textarea { flex: 1; font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; resize: none; overflow: hidden; min-height: 46px; background: #fffef6; }
+  .note textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  .note button { padding: 4px 10px; color: var(--muted); }
+  .add { font-size: 14px; color: var(--accent); border-style: dashed; }
+  .status { font-size: 13px; color: var(--muted); min-width: 60px; text-align: right; }
+  .hint { font-size: 13px; color: var(--muted); margin-top: 30px; text-align: center; }
+  kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 12px; background: #fff; }
+  details.runs { border-left: 4px solid #bbb; margin-top: 14px; }
+  details.runs summary { cursor: pointer; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  details.runs summary b { color: var(--text); }
+  details.runs table { font-size: 14.5px; width: 100%; }
+  details.runs td:nth-child(2), details.runs th:nth-child(2) { text-align: right; padding-right: 18px; }
+  .overview tr.go { cursor: pointer; }
+  .overview tr.go:hover td { background: var(--accent-soft); }
+  .overview td { vertical-align: top; }
+  .overview .total td { font-weight: 700; border-bottom: 0; }
+  #lightbox { position: fixed; inset: 0; background: rgba(20,20,20,.85); display: none; place-items: center; z-index: 10; cursor: zoom-out; }
+  #lightbox img { max-width: 96vw; max-height: 94vh; background: #fff; border-radius: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>Assignment 1 · Predictions vs results</h1>
+    <select id="jump" aria-label="Jump to question"></select>
+    <span class="counter" id="counter"></span>
+    <button id="prevExp" title="Previous question (Shift+←)">← Prev question</button>
+    <button id="nextExp" title="Next question (Shift+→)">Next question →</button>
+    <span class="status" id="status"></span>
+  </div>
+</header>
+<main id="main"></main>
+<div id="lightbox"><img alt=""></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+let pages = [], notes = {}, idx = 0, step = 0, saveTimer = null;
+const VERDICT_WORD = { "✅": "right", "🟡": "partly right", "❌": "wrong" };
+
+// ---------- tiny markdown: paragraphs, "- " lists, pipe tables, ``` code, **bold**, *italic*, `code`
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const inline = s => esc(s)
+  .replace(/`([^`]+)`/g, "<code>$1</code>")
+  .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+  .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+function md(text) {
+  if (!text) return "";
+  const out = [], lines = text.split("\n");
+  const special = l => l.startsWith("|") || l.startsWith("- ") || l.startsWith("```");
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      const code = [];
+      i++;
+      while (i < lines.length && !lines[i].startsWith("```")) code.push(lines[i++]);
+      i++;
+      out.push(`<pre>${esc(code.join("\n"))}</pre>`);
+    } else if (line.startsWith("|")) {
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]);
+      const cells = r => r.replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      const body = rows.filter((r, k) => !(k === 1 && /^[\s|:-]+$/.test(r)));
+      out.push("<table><tr>" + cells(body[0]).map(c => `<th>${inline(c)}</th>`).join("") + "</tr>" +
+        body.slice(1).map(r => "<tr>" + cells(r).map(c => `<td>${inline(c)}</td>`).join("") + "</tr>").join("") + "</table>");
+    } else if (line.startsWith("- ")) {
+      const items = [];
+      while (i < lines.length && lines[i].startsWith("- ")) items.push(lines[i++].slice(2));
+      out.push("<ul>" + items.map(x => `<li>${inline(x)}</li>`).join("") + "</ul>");
+    } else if (line.trim() === "") { i++; }
+    else {
+      const para = [];
+      while (i < lines.length && lines[i].trim() !== "" && !special(lines[i])) para.push(lines[i++]);
+      out.push(`<p>${inline(para.join(" "))}</p>`);
+    }
+  }
+  return out.join("");
+}
+
+// ---------- notes (saved to ui/notes.json through the server)
+function setStatus(t) { $("#status").textContent = t; }
+function scheduleSave() {
+  setStatus("saving…");
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      const r = await fetch("/api/notes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(notes) });
+      setStatus(r.ok ? "saved ✓" : "save failed");
+    } catch { setStatus("save failed"); }
+  }, 400);
+}
+function grow(t) { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }
+
+function notesBlock(key, label, placeholder) {
+  const wrap = document.createElement("div");
+  wrap.className = "panel";
+  wrap.innerHTML = `<h3>${label}</h3><div class="notes"></div><button class="add">+ Add note</button>`;
+  const list = $(".notes", wrap);
+  const draw = () => {
+    list.innerHTML = "";
+    (notes[key] || []).forEach((text, k) => {
+      const row = document.createElement("div");
+      row.className = "note";
+      row.innerHTML = `<textarea rows="1" placeholder="${placeholder}"></textarea><button title="Delete note">✕</button>`;
+      const ta = $("textarea", row);
+      ta.value = text;
+      ta.addEventListener("input", () => { notes[key][k] = ta.value; grow(ta); scheduleSave(); });
+      $("button", row).addEventListener("click", () => {
+        if (ta.value.trim() && !confirm("Delete this note?")) return;
+        notes[key].splice(k, 1);
+        if (!notes[key].length) delete notes[key];
+        scheduleSave(); draw();
+      });
+      list.appendChild(row);
+      requestAnimationFrame(() => grow(ta));
+    });
+  };
+  $(".add", wrap).addEventListener("click", () => {
+    (notes[key] ||= []).push("");
+    scheduleSave(); draw();
+    const all = list.querySelectorAll("textarea");
+    all[all.length - 1].focus();
+  });
+  draw();
+  return wrap;
+}
+
+// ---------- answer widgets, in the handout's formats
+function rankRow(label, order, n, cls = () => "", values = null, sep = "<") {
+  const slots = [];
+  for (let k = 0; k < n; k++) {
+    const key = order ? order[k] : null;
+    const v = values && key ? `<span>${esc(values[key] || "")}</span>` : "";
+    slots.push(`<div class="slot"><div class="box ${key ? cls(key, k) : "empty"}">${key ? esc(key) : "?"}</div>${v}</div>`);
+  }
+  return `<div class="row"><span class="label">${label}</span><div class="ranks">${slots.join(`<span class="lt">${esc(sep)}</span>`)}</div></div>`;
+}
+
+function rankWidget(q, reveal) {
+  const n = q.options.length;
+  let html = `<div class="legend">${q.options.map(o => `<div><b>${esc(o.key)}</b> · ${esc(o.label)}</div>`).join("")}</div>`;
+  const pred = q.prediction;
+  const sep = q.sep || "<";
+  html += rankRow("Prediction", pred, n, (key, k) => reveal ? (q.result[k] === key ? "ok" : "no") : "", null, sep);
+  if (reveal) html += rankRow("Result", q.result, n, () => "res", q.values, sep);
+  return html;
+}
+
+function choiceWidget(q, reveal) {
+  const pred = q.prediction || [], res = q.result || [];
+  const live = q.pending && !reveal;
+  return `<div class="opts${live ? " live" : ""}">` + q.options.map(o => {
+    const picked = pred.includes(o.key), correct = res.includes(o.key);
+    let cls = picked ? "picked" : "", why = picked ? "prediction" : "";
+    if (reveal) {
+      if (correct) { cls = "correct"; why = picked ? "prediction · result ✓" : "result"; }
+      else if (picked) { cls = "wrong"; why = "prediction ✗"; }
+    }
+    const mark = reveal ? (correct ? "✓" : picked ? "✗" : "") : (picked ? "✓" : "");
+    return `<div class="opt ${cls}" data-key="${esc(o.key)}"><span class="tick">${mark}</span><b>${esc(o.key)}</b><span>${esc(o.label)}</span>` +
+           (why ? `<span class="why">${why}</span>` : "") + `</div>`;
+  }).join("") + `</div>`;
+}
+
+function numberWidget(q, reveal) {
+  const pred = q.prediction ? md(q.prediction).replace(/^<p>|<\/p>$/g, "") : `<span class="empty-note">—</span>`;
+  return `<div class="numgrid"><span class="label">Prediction</span><span>${pred}</span>` +
+    (reveal ? `<span class="label">Result</span><span>${md(q.result).replace(/^<p>|<\/p>$/g, "")}</span>` : "") + `</div>`;
+}
+
+function claimsWidget(q, reveal) {
+  return `<div class="claims">` + q.claims.map(c =>
+    `<div class="claim"><span class="v">${reveal ? c.verdict : "•"}</span><span>${inline(c.text)}</span>` +
+    (reveal ? `<span class="r">${inline(c.result)}</span>` : "") + `</div>`).join("") + `</div>`;
+}
+
+const WIDGETS = { rank: rankWidget, choice: choiceWidget, number: numberWidget, claims: claimsWidget };
+const hasPrediction = q => q.format === "claims" || (q.prediction != null);
+
+function questionCard(page, q, qi, reveal, shownPlots) {
+  if (q.pending) q = { ...q, prediction: notes[`pick:${page.key}:${qi}`] || null };
+  const label = `Q${qi + 1}`;
+  const ref = q.n ? `prediction #${q.n}${q.sub ? ` (${q.sub})` : ""}` : (q.ref || "");
+  const vkey = `verdict:${page.key}:${qi}`;
+  let badge = "";
+  if (reveal && q.pending) {
+    const cur = notes[vkey] || "";
+    badge = `<div class="picker"><span class="ref">your verdict</span>` +
+      ["✅", "🟡", "❌"].map(v => `<button data-vkey="${vkey}" data-v="${v}" class="${v === cur ? "sel" : ""}">${v}</button>`).join("") + `</div>`;
+  } else if (reveal && q.verdict && q.verdict !== "—") {
+    badge = `<div class="badge"><span>${q.verdict}</span>${VERDICT_WORD[q.verdict] || ""}</div>`;
+  } else if (reveal && hasPrediction(q) === false) {
+    badge = `<div class="badge">no prediction</div>`;
+  }
+  let html = `<div class="card ${reveal ? "result" : ""}"><div class="qhead"><span class="qnum">${label}</span><span class="ref">${ref}</span>${badge}</div>`;
+  html += md(q.text);
+  html += `<div class="answer">${WIDGETS[q.format](q, reveal)}</div>`;
+  if (!hasPrediction(q)) {
+    html += `<div class="empty-note">${q.pending ? (reveal ? "No option was ticked before revealing." : "Tick your prediction above (click an option), then show the results.") : "No prediction was written down before this run."}</div>`;
+  }
+  if (q.reasoning) html += `<div class="reason"><b>Reasoning:</b> ${inline(q.reasoning)}</div>`;
+  if (reveal) {
+    if (q.resultDetail) html += md(q.resultDetail);
+    if (q.note) html += `<div class="note-text">${md(q.note)}</div>`;
+    for (const p of q.plots || []) {
+      if (shownPlots.has(p)) continue;
+      shownPlots.add(p);
+      html += `<figure><img src="/plots/${p}" alt="${esc(p)}"></figure>`;
+    }
+  }
+  return html + `</div>`;
+}
+
+const runCount = p => (p.runs || []).reduce((a, r) => a + r.n, 0);
+
+function runsPanel(page, open) {
+  if (!page.why && !page.runs) return "";
+  const n = runCount(page);
+  const rows = (page.runs || []).map(r =>
+    `<tr><td><code>${esc(r.group)}</code></td><td>${r.n || "—"}</td><td>${inline(r.what)}</td><td>${inline(r.why)}</td></tr>`).join("");
+  return `<details class="panel runs"${open ? " open" : ""}><summary>Why these runs · <b>${n ? `${n} new run${n > 1 ? "s" : ""}` : "no new runs"}</b></summary>
+    ${md(page.why)}
+    ${rows ? `<table><tr><th>Group (tag)</th><th>Runs</th><th>What changes</th><th>Why</th></tr>${rows}</table>` : ""}</details>`;
+}
+
+function renderOverview(page) {
+  const main = $("#main");
+  const list = pages.map((p, k) => ({ p, k })).filter(({ p }) => p.kind !== "overview");
+  const total = list.reduce((a, { p }) => a + runCount(p), 0);
+  const firstSentence = t => (t || "").split(/(?<=[.?!])\s/)[0];
+  main.innerHTML = `
+    <div class="meta"><span class="tag">${esc(page.problem)} · ${esc(page.part)}</span></div>
+    <h2>${esc(page.title)}</h2>
+    <div class="handout"><h3>${esc(page.handoutLabel || "")}</h3>${md(page.handout)}</div>
+    <div class="panel overview" style="margin-top:16px"><table>
+      <tr><th>#</th><th>Question</th><th>New runs</th><th>Questions</th><th>Why</th></tr>
+      ${list.map(({ p, k }) => `<tr class="go" data-k="${k}"><td>${k}</td><td><b>${esc(p.problem)} · ${esc(p.part)}</b><br>${esc(p.title)}</td>
+        <td>${runCount(p) || "—"}</td><td>${p.questions.length}</td><td>${inline(p.whyShort || firstSentence(p.why))}</td></tr>`).join("")}
+      <tr class="total"><td></td><td>Total</td><td>${total}</td><td>${list.reduce((a, { p }) => a + p.questions.length, 0)}</td><td></td></tr>
+    </table></div>`;
+  main.querySelectorAll("tr.go").forEach(tr => tr.addEventListener("click", () => go(Number(tr.dataset.k), 0)));
+}
+
+function render() {
+  const page = pages[idx];
+  location.hash = `${page.key}/${step}`;
+  $("#counter").textContent = `${idx + 1} / ${pages.length}`;
+  $("#jump").value = String(idx);
+  $("#prevExp").disabled = idx === 0;
+  $("#nextExp").disabled = idx === pages.length - 1;
+  if (page.kind === "overview") { step = 0; renderOverview(page); return; }
+  const reveal = step === 1;
+  const own = (notes[`${page.key}:0`] || []).filter(t => t.trim());
+
+  const main = $("#main");
+  main.innerHTML = `
+    <div class="meta"><span class="tag">${esc(page.problem)} · ${esc(page.part)}</span><span>handout ${esc(page.page)}</span></div>
+    <h2>${esc(page.title)}</h2>
+    <div class="handout"><h3>${esc(page.handoutLabel || "From the handout")}</h3>${md(page.handout)}
+      ${(page.handoutPlots || []).map(p => `<figure><img src="/plots/${p}" alt="${esc(p)}"></figure>`).join("")}</div>
+    ${runsPanel(page, !reveal)}
+    <div class="steps">
+      <div class="dot ${reveal ? "" : "on"}"><b>1</b>Predictions</div><span class="arrow">→</span>
+      <div class="dot ${reveal ? "on" : ""}"><b>2</b>Results</div>
+      <span class="spacer"></span>
+      <button id="prevStep" ${reveal ? "" : "disabled"} title="←">← Predictions</button>
+      <button id="nextStep" class="primary" ${reveal ? "disabled" : ""} title="→">Show results →</button>
+    </div>
+    <div id="body"></div>`;
+  const body = $("#body"), shown = new Set();
+  body.innerHTML = page.questions.map((q, qi) => questionCard(page, q, qi, reveal, shown)).join("") +
+    (reveal && own.length ? `<div class="panel"><h3>My predictions (from step 1)</h3>${own.map(t => `<p>📝 ${inline(t).replace(/\n/g, "<br>")}</p>`).join("")}</div>` : "");
+  body.appendChild(reveal
+    ? notesBlock(`${page.key}:1`, "My notes on the results", "Write a result, observation or follow-up…")
+    : notesBlock(`${page.key}:0`, "My predictions", "Write a prediction…"));
+
+  body.querySelectorAll(".opts.live").forEach((box, n) => {
+    const card = box.closest(".card"), qi = [...body.querySelectorAll(".card")].indexOf(card);
+    const q = page.questions[qi], key = `pick:${page.key}:${qi}`;
+    box.querySelectorAll(".opt").forEach(opt => opt.addEventListener("click", () => {
+      const cur = notes[key] || [], k = opt.dataset.key;
+      let next = q.multi ? (cur.includes(k) ? cur.filter(x => x !== k) : [...cur, k]) : (cur.includes(k) ? [] : [k]);
+      if (next.length) notes[key] = next; else delete notes[key];
+      scheduleSave(); render();
+    }));
+  });
+  body.querySelectorAll(".picker button").forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.vkey;
+    if (notes[k] === b.dataset.v) delete notes[k]; else notes[k] = b.dataset.v;
+    scheduleSave(); render();
+  }));
+  $("#prevStep").onclick = () => go(idx, 0);
+  $("#nextStep").onclick = () => go(idx, 1);
+  main.querySelectorAll("figure img").forEach(img => img.addEventListener("click", () => {
+    $("#lightbox img").src = img.src; $("#lightbox").style.display = "grid";
+  }));
+}
+
+function go(i, s) {
+  const changed = i !== idx;
+  idx = Math.max(0, Math.min(pages.length - 1, i)); step = s;
+  render();
+  if (changed) window.scrollTo(0, 0);
+}
+
+$("#prevExp").onclick = () => go(idx - 1, 0);
+$("#nextExp").onclick = () => go(idx + 1, 0);
+$("#jump").onchange = ev => go(Number(ev.target.value), 0);
+$("#lightbox").onclick = () => { $("#lightbox").style.display = "none"; };
+document.addEventListener("keydown", ev => {
+  if (ev.target.matches("textarea, select, input")) return;
+  if (ev.key === "Escape") $("#lightbox").style.display = "none";
+  if (ev.key === "ArrowRight") { ev.preventDefault(); ev.shiftKey || pages[idx].kind === "overview" ? go(idx + 1, 0) : go(idx, 1); }
+  if (ev.key === "ArrowLeft") { ev.preventDefault(); ev.shiftKey ? go(idx - 1, 0) : go(idx, 0); }
+});
+
+(async () => {
+  [pages, notes] = await Promise.all([
+    fetch("/api/experiments").then(r => r.json()),
+    fetch("/api/notes").then(r => r.json()),
+  ]);
+  $("#jump").innerHTML = pages.map((p, k) => `<option value="${k}">${esc(p.problem)} ${esc(p.part.startsWith("(") ? p.part.split(" ")[0] : "· " + p.part)} — ${esc(p.title)}</option>`).join("");
+  const [key, s] = location.hash.slice(1).split("/");
+  const k = pages.findIndex(p => p.key === key);
+  go(k >= 0 ? k : 0, s === "1" ? 1 : 0);
+  const hint = document.createElement("div");
+  hint.className = "hint";
+  hint.innerHTML = "<kbd>←</kbd> <kbd>→</kbd> predictions / results · <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> question · click a plot to enlarge";
+  document.body.appendChild(hint);
+})();
+</script>
+</body>
+</html>

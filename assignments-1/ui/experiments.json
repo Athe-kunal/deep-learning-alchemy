@@ -1,0 +1,2119 @@
+[
+ {
+  "key": "overview",
+  "kind": "overview",
+  "problem": "Assignment 1",
+  "part": "Overview",
+  "page": "",
+  "title": "Every run, grouped by the question it answers",
+  "handoutLabel": "Setup",
+  "handout": "d8 Llama-style model on DCLM: **614M training tokens** (600k sequences × 1024), batch 64, 9,375 steps, AdamW, lr 3e-3, linear decay, 1% warmup, weight decay 0.1, QK-norm. Default final val loss **2.926**; seed-to-seed SD **≈ 0.003**, so gaps under ~0.008 between two single runs are noise.\n\nEach page starts with the handout question, then *why* the runs were chosen, then the predictions (step 1) and the results (step 2).",
+  "questions": []
+ },
+ {
+  "key": "recipe",
+  "problem": "Problem 1",
+  "part": "Before the sweeps",
+  "page": "p. 5",
+  "title": "Is the d8 default actually tuned?",
+  "handoutLabel": "Starting point",
+  "handout": "Before the assignment's sweeps: take the standard d8 recipe (lr 3e-3, batch 64, linear decay, 1% warmup, wd 0.1) and probe the obvious knobs one at a time: learning rate, batch size, schedule and weight decay.",
+  "why": "Every later problem compares against the default run, so the first job was to check that the default sits at the optimum and to learn how big a meaningful difference is. Two configs were accidentally run twice, which gave the first noise estimate (0.0015 at lr 3e-3, but 0.018–0.024 at lr 3e-2). These runs also surfaced a scheduler bug: `ConstantScheduler` ignored warmup, so the constant run was redone.",
+  "runs": [
+   {
+    "group": "lr-tuning",
+    "n": 6,
+    "what": "lr 1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2",
+    "why": "Find the optimum lr and log weight / activation / gradient RMS at each"
+   },
+   {
+    "group": "batch-size-tuning",
+    "n": 4,
+    "what": "batch 128, 256, 512, 1024 at lr 3e-3, same tokens",
+    "why": "How much do fewer, larger steps cost at a fixed token budget?"
+   },
+   {
+    "group": "lr-scheduler-tuning",
+    "n": 5,
+    "what": "linear, cosine, wsd0.2, wsd0.2 + 20% warmup, constant",
+    "why": "Does the schedule shape matter?"
+   },
+   {
+    "group": "constant-lr-warmup",
+    "n": 1,
+    "what": "constant, 1% warmup",
+    "why": "Redo after fixing the scheduler bug: separates 'no warmup' from 'no decay'"
+   },
+   {
+    "group": "weight-decay-learning-rate",
+    "n": 7,
+    "what": "wd 0.2, 0.3, 0.4 at lr 3e-3; wd 0.1 at lr 1e-3 … 3e-2",
+    "why": "Does wd matter, and does it interact with lr? The wd 0.1 points double as repeats"
+   },
+   {
+    "group": "batch-size-128-lr-tuning",
+    "n": 8,
+    "what": "batch 128 at lr 4e-3 … 3e-1, ~93 warmup steps; batch 256 at 6e-3",
+    "why": "Re-tune lr for batch 128 and test the √batch rule"
+   },
+   {
+    "group": "batch-size--lr-tuning",
+    "n": 5,
+    "what": "lr 3e-2 at batch 128, 256, 512",
+    "why": "Does a 10× higher lr rescue big batches? (2 runs crashed and were rerun with warmup in steps)"
+   }
+  ],
+  "questions": [
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "As the peak lr rises from 1e-4 to 3e-2, what happens to the **activation RMS** and **gradient RMS** at the end of training?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Both rise"
+     },
+     {
+      "key": "b",
+      "label": "Activations rise, gradients fall"
+     },
+     {
+      "key": "c",
+      "label": "Activations fall, gradients rise"
+     },
+     {
+      "key": "d",
+      "label": "Both fall"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "Higher lr → weights grow (RMS 0.042 → 0.403). Every weight feeds an RMSNorm, so `loss(c·W) = loss(W)` and the gradient scales as **1/‖W‖**: weight × gradient stays within ~8% across lrs for `up_proj`. The activations simply track the weight size. `lm_head`, with no norm after it, is the counter-example.",
+    "plots": [
+     "recipe_rms.png"
+    ],
+    "resultDetail": "| lr | weight RMS | activation RMS | gradient RMS |\n|---|---|---|---|\n| 1e-4 | 0.042 | 1.38 | 2.4e-4 |\n| 1e-3 | 0.052 | 1.85 | 3.7e-5 |\n| 3e-3 | 0.089 | 2.58 | 2.3e-5 |\n| 1e-2 | 0.174 | 3.87 | 1.6e-5 |\n| 3e-2 | 0.403 | 8.29 | 1.3e-5 |"
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "The first constant-lr run (also missing warmup, because of the bug) ended **+0.255** behind linear decay. Rerun with 1% warmup: how much of the gap is left?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Almost none: warmup was the problem"
+     },
+     {
+      "key": "b",
+      "label": "About two-thirds: not decaying costs more than no warmup"
+     },
+     {
+      "key": "c",
+      "label": "All of it: warmup changes nothing"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "Constant + warmup ends at **3.097** (+0.171). So ≈0.08 came from no warmup and ≈0.17 from never decaying. With warmup, constant tracks linear for the first ~15% of training, then falls behind as linear's lr shrinks: most of the final loss is earned during the decay.",
+    "plots": [
+     "recipe_constant.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "At **batch 128** (half the steps), which peak lr is best?",
+    "options": [
+     {
+      "key": "a",
+      "label": "3e-3, same as batch 64"
+     },
+     {
+      "key": "b",
+      "label": "4e-3 (× √2)"
+     },
+     {
+      "key": "c",
+      "label": "6e-3 (× 2, the SGD rule)"
+     },
+     {
+      "key": "d",
+      "label": "1e-2"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "4e-3 **2.935**, 5e-3 2.936, 6e-3 2.939: the optimum is flat and the top three are within noise, so this supports the √batch rule for Adam without proving it. With the re-tuned lr, batch 128 is only +0.009 behind batch 64.",
+    "plots": [
+     "recipe_bs128.png"
+    ]
+   }
+  ],
+  "whyShort": "Check the default sits at the optimum and learn how big a real difference is, before comparing anything to it."
+ },
+ {
+  "key": "p1a",
+  "problem": "Problem 1",
+  "part": "(a) One hyperparameter at a time",
+  "page": "p. 5",
+  "title": "Warmup, lr, batch size, weight decay on a log axis",
+  "handout": "Start by varying a few basic hyperparameters: **warmup, learning rate, batch size, and weight decay**, each on their own. Take the default d8 settings, a base multiplier (e.g. 3), and explore the shape of the loss along this log axis (5 steps on each variable). You should get a sense of **what valid ranges are, what loss landscapes look like, which hyperparameters matter the most, and how you'd do a grid search.** (15 runs)",
+  "why": "lr and batch size were already swept before the assignment, and wd only at 0.1–0.4. The 7 new runs fill the missing ×3 steps on wd and warmup, so all four knobs have ~5 points around the default.",
+  "runs": [
+   {
+    "group": "a-sweeps",
+    "n": 7,
+    "what": "wd 0.01, 0.033, 1.0; warmup 0.1%, 0.33%, 3%, 9%",
+    "why": "Complete the ×3 log grid for wd and warmup"
+   },
+   {
+    "group": "reused",
+    "n": 0,
+    "what": "lr 3e-4 … 3e-2, batch 128 … 1024, wd 0.2 / 0.3 (recipe page)",
+    "why": "Already on the same grid"
+   }
+  ],
+  "questions": [
+   {
+    "format": "rank",
+    "sep": ">",
+    "ref": "no prediction written before the run",
+    "text": "Rank the four knobs by **how much the final loss moves** over their sweep (biggest effect first).",
+    "options": [
+     {
+      "key": "BS",
+      "label": "batch size (64 … 1024, fixed tokens)"
+     },
+     {
+      "key": "LR",
+      "label": "learning rate (3e-4 … 3e-2)"
+     },
+     {
+      "key": "WU",
+      "label": "warmup (0.1% … 9%)"
+     },
+     {
+      "key": "WD",
+      "label": "weight decay (0.01 … 1.0)"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "BS",
+     "LR",
+     "WU",
+     "WD"
+    ],
+    "values": {
+     "BS": "1.51",
+     "LR": "0.22",
+     "WU": "0.075",
+     "WD": "0.044"
+    },
+    "note": "Batch size matters most **because the token budget is fixed**: batch 1024 gets only 586 steps (4.44). Then lr. Warmup only matters when it is too short. Weight decay is the flattest: everything from 0.01 to 1.0 lands within 0.045.",
+    "plots": [
+     "p1a_sweeps.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "What shape does the **warmup** sweep have?",
+    "options": [
+     {
+      "key": "a",
+      "label": "A U, like the learning rate"
+     },
+     {
+      "key": "b",
+      "label": "A floor: too short hurts, longer is flat"
+     },
+     {
+      "key": "c",
+      "label": "The longer, the worse"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "0.1% (9 steps) costs **+0.07**, 0.33% +0.015, then 1%, 3% and 9% are within 0.005. Warmup is a minimum to clear, not something to tune.",
+    "resultDetail": "| warmup | 0.1% | 0.33% | 1% | 3% | 9% |\n|---|---|---|---|---|---|\n| final val | 2.997 | 2.941 | 2.926 | 2.927 | **2.922** |"
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Which **weight decay** is best?",
+    "options": [
+     {
+      "key": "a",
+      "label": "0.01 – 0.033"
+     },
+     {
+      "key": "b",
+      "label": "0.1 (default)"
+     },
+     {
+      "key": "c",
+      "label": "0.2 – 0.3"
+     },
+     {
+      "key": "d",
+      "label": "1.0"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "c"
+    ],
+    "note": "wd 0.2 **2.918**, 0.3 2.920 vs 2.926 at 0.1: about 3 seed SDs, so probably real but small. The default is close to optimal.",
+    "resultDetail": "| wd | 0.01 | 0.033 | 0.1 | 0.2 | 0.3 | 0.4 | 1.0 |\n|---|---|---|---|---|---|---|---|\n| final val | 2.947 | 2.940 | 2.926 | **2.918** | 2.920 | 2.924 | 2.962 |"
+   }
+  ],
+  "whyShort": "Fill the missing ×3 steps on weight decay and warmup, so all four knobs have ~5 points around the default."
+ },
+ {
+  "key": "p1b",
+  "problem": "Problem 1",
+  "part": "(b) Hyperparameters that co-vary",
+  "page": "p. 5",
+  "title": "Which knobs must be tuned together?",
+  "handout": "Some hyperparameters, like batch size and learning rate, co-vary. Identify the major co-varying hyperparameters among (warmup, batch size, learning rate, weight decay) by picking pairs that might be linked and exploring the losses when you vary both. **By the end you should have a mental list of hyperparameters that need to be tuned together, and how.** (20 runs)",
+  "why": "One question per pair, each from a concrete hypothesis: lr × batch (does the best lr keep following √batch?), lr × wd (is lr·wd what matters?), lr × warmup (do high lrs need longer warmup?), batch × warmup (warmup is a % of steps, so a big batch gets very few), batch × wd (fewer steps leave less time for wd to act).",
+  "runs": [
+   {
+    "group": "b-lr-bs",
+    "n": 3,
+    "what": "batch 512 at lr 6e-3 and 1e-2; batch 256 at lr 1e-2",
+    "why": "Find the best lr at batch 256 and 512"
+   },
+   {
+    "group": "b-lr-wd",
+    "n": 4,
+    "what": "lr {1e-3, 1e-2} × wd {0.033, 0.3}",
+    "why": "3 × 3 grid with the existing lr 3e-3 and wd 0.1 cells"
+   },
+   {
+    "group": "b-lr-warmup",
+    "n": 4,
+    "what": "lr {1e-2, 3e-2} × warmup {3%, 9%}",
+    "why": "Does warmup matter more at high lr?"
+   },
+   {
+    "group": "b-bs-warmup",
+    "n": 2,
+    "what": "batch 256: 23 steps (1%) vs 280 steps of warmup",
+    "why": "Warmup as % vs warmup in steps"
+   },
+   {
+    "group": "b-bs-wd",
+    "n": 2,
+    "what": "batch 256, lr 6e-3: wd 0.2, 0.4",
+    "why": "Do fewer steps want more weight decay?"
+   }
+  ],
+  "questions": [
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Best peak lr at **batch 256** (4× the default batch, ~93 warmup steps)?",
+    "options": [
+     {
+      "key": "a",
+      "label": "3e-3 (unchanged)"
+     },
+     {
+      "key": "b",
+      "label": "6e-3 (× √4)"
+     },
+     {
+      "key": "c",
+      "label": "1e-2"
+     },
+     {
+      "key": "d",
+      "label": "3e-2"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "6e-3 **2.962**, 1e-2 2.990, 3e-2 3.074. The best lr follows √batch through batch 256 (64: 3e-3, 128: 4e-3, 256: 6e-3). The gap that re-tuning can't close grows fast: +0.008 (128), +0.035 (256), +0.094 (512).",
+    "plots": [
+     "p1b_lr_bs.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "As the lr goes from 1e-3 to 1e-2, the **best weight decay**…",
+    "options": [
+     {
+      "key": "a",
+      "label": "rises"
+     },
+     {
+      "key": "b",
+      "label": "falls"
+     },
+     {
+      "key": "c",
+      "label": "stays the same"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "Best wd: 0.3 at 1e-3, 0.2 at 3e-3, 0.1 at 1e-2. `1/(lr·wd)` is AdamW's memory in steps; the best runs keep **lr × wd × steps ≈ 3–10**. And wd can rescue a bad lr: lr 1e-3 + wd 0.3 (2.949) matches lr 1e-2 + wd 0.1.",
+    "plots": [
+     "p1b_lr_wd.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Going from 1% to 9% warmup helps…",
+    "options": [
+     {
+      "key": "a",
+      "label": "the same at every lr"
+     },
+     {
+      "key": "b",
+      "label": "more at high lr"
+     },
+     {
+      "key": "c",
+      "label": "more at low lr"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "−0.004 at 3e-3, −0.035 at 1e-2, −0.058 at 3e-2. With 9% warmup the best lr moves up to 1e-2: **2.915**, the best run of Problem 1. The 1% default warmup is what held the optimum at 3e-3.",
+    "plots": [
+     "p1b_lr_warmup.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Batch 256, lr 6e-3: warmup of **1% = 23 steps** vs ~93 steps. What does the shorter warmup cost?",
+    "options": [
+     {
+      "key": "a",
+      "label": "< 0.01"
+     },
+     {
+      "key": "b",
+      "label": "0.01 – 0.05"
+     },
+     {
+      "key": "c",
+      "label": "> 0.05"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "c"
+    ],
+    "note": "23 steps **3.086**, 93 steps 2.962, 280 steps 2.950: **+0.12**. The same 1% that gives 94 steps at batch 64 gives 23 at batch 256. Set warmup in steps, not percent."
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Batch 256, lr 6e-3: which **weight decay** is best?",
+    "options": [
+     {
+      "key": "a",
+      "label": "0.1 (default)"
+     },
+     {
+      "key": "b",
+      "label": "0.2"
+     },
+     {
+      "key": "c",
+      "label": "0.4"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "c"
+    ],
+    "note": "0.1 2.962, 0.2 2.954, **0.4 2.943** (edge of the grid). Fewer steps → raise wd to keep lr × wd × steps ≈ 5."
+   }
+  ],
+  "whyShort": "One hypothesis per pair: √batch lr rule, lr·wd timescale, warmup vs lr, warmup in % vs steps, fewer steps vs wd."
+ },
+ {
+  "key": "p1c",
+  "problem": "Problem 1",
+  "part": "(c) Schedulers × everything else",
+  "page": "p. 5",
+  "title": "How the lr schedule interacts with the other knobs",
+  "handout": "Now explore how all of those components co-vary with the other optimizer hyperparameters, **especially the learning rate scheduler**. Understand how different schedulers interact with the above hyperparameters, and identify any key additional hyperparameters. (15–20 runs)",
+  "why": "All four schedules already existed at lr 3e-3. These runs cross each schedule with the knobs from (b): does the best lr move with the schedule, does wd matter more without a final decay, does the ranking hold at batch 256, and which extra knobs (WSD decay length and shape, Adam β2, gradient clipping) are worth tuning?",
+  "runs": [
+   {
+    "group": "c-schedule-lr",
+    "n": 6,
+    "what": "cosine, wsd0.2, constant × lr {1e-3, 1e-2}",
+    "why": "Does the best lr move with the schedule?"
+   },
+   {
+    "group": "c-schedule-wd",
+    "n": 4,
+    "what": "wsd0.2, constant × wd {0.033, 0.3}",
+    "why": "Does wd act as a hidden decay?"
+   },
+   {
+    "group": "c-schedule-bs",
+    "n": 2,
+    "what": "cosine, wsd0.2 at batch 256, lr 6e-3",
+    "why": "Same ranking with fewer steps?"
+   },
+   {
+    "group": "c-schedule-warmup",
+    "n": 1,
+    "what": "cosine with 3% warmup",
+    "why": "wsd liked 20% warmup; does cosine like more too?"
+   },
+   {
+    "group": "c-extra-knobs",
+    "n": 6,
+    "what": "wsd decay 10% / 40%, wsd cosine decay, β2 0.9 / 0.99 at lr 1e-2, no clipping at lr 3e-2",
+    "why": "Find extra knobs that matter"
+   }
+  ],
+  "questions": [
+   {
+    "format": "rank",
+    "ref": "no prediction written before the run",
+    "text": "lr 3e-3, batch 64, 1% warmup. Rank the schedules from **lowest (best) to highest** final val loss.",
+    "options": [
+     {
+      "key": "L",
+      "label": "linear decay to 0"
+     },
+     {
+      "key": "C",
+      "label": "cosine"
+     },
+     {
+      "key": "W",
+      "label": "wsd0.2 (stable, then decay over the last 20%)"
+     },
+     {
+      "key": "K",
+      "label": "constant"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "L",
+     "C",
+     "W",
+     "K"
+    ],
+    "values": {
+     "L": "2.926",
+     "C": "2.934",
+     "W": "2.936",
+     "K": "3.097"
+    },
+    "note": "Everything that decays to zero is within 0.01; constant is 0.17 behind. **Decaying matters a lot, the shape a little.** Linear anneals the longest, which suits a short run."
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "At **lr 1e-3** (3× too low), which schedule wins?",
+    "options": [
+     {
+      "key": "a",
+      "label": "linear"
+     },
+     {
+      "key": "b",
+      "label": "cosine"
+     },
+     {
+      "key": "c",
+      "label": "wsd0.2"
+     },
+     {
+      "key": "d",
+      "label": "constant"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "c"
+    ],
+    "note": "wsd0.2 **2.950**, linear 2.977, cosine 2.983, constant 3.054. A schedule that sits at peak lr longer covers more ground, which helps when the peak is too low and hurts when it is too high (wsd at 1e-2: 2.997). The more time a schedule spends at peak, the lower its best peak lr.",
+    "plots": [
+     "p1c_sched_lr.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "With a **constant** schedule, which weight decay helps relative to 0.1?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Lower wd (0.033)"
+     },
+     {
+      "key": "b",
+      "label": "Higher wd (0.3)"
+     },
+     {
+      "key": "c",
+      "label": "Neither"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "a"
+    ],
+    "note": "Constant: 0.033 **3.037**, 0.1 3.097, 0.3 3.226. Linear goes the other way (best at 0.2). With low wd the weights keep growing, and since the effective step is lr/‖W‖, that shrinks the effective lr over time: an **implicit decay**. Constant has no other decay, so it benefits most. Change the schedule → re-tune wd.",
+    "plots": [
+     "p1c_sched_wd.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "WSD with decay over the last 10%, 20% or 40% of training. Which is best?",
+    "options": [
+     {
+      "key": "a",
+      "label": "10%"
+     },
+     {
+      "key": "b",
+      "label": "20%"
+     },
+     {
+      "key": "c",
+      "label": "40%"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "c"
+    ],
+    "note": "10% 2.954, 20% 2.936, **40% 2.921**, linear 2.926. Longer decay keeps helping; 40% edges out linear, but by under 2 seed SDs.",
+    "plots": [
+     "p1c_wsd.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Which **extra knob** moved the loss most?",
+    "options": [
+     {
+      "key": "a",
+      "label": "WSD decay length (10% → 40%)"
+     },
+     {
+      "key": "b",
+      "label": "Adam β2 (0.9 → 0.99) at lr 1e-2"
+     },
+     {
+      "key": "c",
+      "label": "WSD decay shape (linear vs cosine)"
+     },
+     {
+      "key": "d",
+      "label": "Gradient clipping at lr 3e-2"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "a"
+    ],
+    "note": "Decay length **0.033**, β2 0.017 (0.99 best at high lr), decay shape 0.005, clipping ≈ 0.005 (inside the noise at lr 3e-2).",
+    "resultDetail": "| knob | runs (final val) |\n|---|---|\n| WSD decay length | 10% 2.954 · 20% 2.936 · **40% 2.921** |\n| β2 at lr 1e-2 | 0.9 2.953 · 0.95 2.950 · **0.99 2.936** |\n| WSD decay shape | linear 2.936 · cosine 2.941 |\n| clipping at lr 3e-2 | clip 1.0 3.001 / 3.024 · none 3.029 |"
+   }
+  ],
+  "whyShort": "Cross every schedule with lr, wd, batch and warmup, and test extra knobs: WSD decay length/shape, β2, clipping."
+ },
+ {
+  "key": "p1-easy",
+  "problem": "Problem 1",
+  "part": "Example question · Easy",
+  "page": "p. 6",
+  "title": "Doubling the batch size: retune the LR",
+  "handout": "We are interested in finding better hyperparameters for our d8 configuration. In following this goal, we are going to try increasing the batch size by a factor of 2, while tweaking our LR to match.\n\n```\n+RUNS = [\n+    TrainConfig(learning_rate=learning_rate, batch_size=batch_size)\n+    for learning_rate in [0.001, 0.003, 0.009]\n+    for batch_size in [64, 128]\n+]\n```",
+  "questions": [
+   {
+    "n": 1,
+    "format": "rank",
+    "text": "Rank the three configurations from **lowest to highest** terminal loss.",
+    "options": [
+     {
+      "key": "A",
+      "label": "learning_rate = 0.003, batch_size = 64"
+     },
+     {
+      "key": "B",
+      "label": "learning_rate = 0.001, batch_size = 128"
+     },
+     {
+      "key": "C",
+      "label": "learning_rate = 0.009, batch_size = 128"
+     }
+    ],
+    "prediction": [
+     "A",
+     "C",
+     "B"
+    ],
+    "reasoning": "A is the tuned default. At bs 128 the best lr moves up (√2 rule ≈ 4.2e-3), and a too-low lr costs more than a too-high one, so C beats B.",
+    "result": [
+     "A",
+     "C",
+     "B"
+    ],
+    "values": {
+     "A": "2.926",
+     "B": "3.024",
+     "C": "≈2.953"
+    },
+    "verdict": "✅",
+    "note": "C (9e-3) is **3×** the base lr, not √2× it, but still beats B. At a fixed token budget, a too-low lr costs about 2× more than a too-high lr at the same distance. C was not run directly; ≈2.95 is interpolated between the bs-128 runs at lr 6e-3 and 1e-2.",
+    "plots": [
+     "p1_easy.png"
+    ]
+   },
+   {
+    "n": 2,
+    "format": "number",
+    "text": "What final val loss does **B** (bs 128, lr 1e-3) reach?",
+    "prediction": "3.00 – 3.03",
+    "result": "3.024",
+    "verdict": "✅",
+    "note": "lr 1e-3 is about 4× too low for bs 128: B is the worst of the three by ~0.1."
+   }
+  ],
+  "why": "Most of this question's runs already existed from the lr and batch-size tuning. Only option B (batch 128, lr 1e-3) had no run, so it was added to check the ranking. Option C (lr 9e-3, batch 128) was never run; it is interpolated between lr 6e-3 and 1e-2.",
+  "runs": [
+   {
+    "group": "quiz-check",
+    "n": 1,
+    "what": "batch 128, lr 1e-3",
+    "why": "Option B had no run"
+   },
+   {
+    "group": "reused",
+    "n": 0,
+    "what": "A = default; batch 128 at lr 6e-3 / 1e-2 for C",
+    "why": "From the recipe tuning"
+   }
+  ],
+  "whyShort": "Only option B (batch 128, lr 1e-3) had no run; added it to check the ranking."
+ },
+ {
+  "key": "p1-medium",
+  "problem": "Problem 1",
+  "part": "Example question · Medium",
+  "page": "p. 7",
+  "title": "lr 0.009, weight decay 1.0: schedule × warmup",
+  "handout": "Starting from the standard d8 recipe, increase the peak learning rate to 0.009 and weight decay to 1.0. Keep all other settings standard, including the 600,000-sequence training budget.\n\n```\n+RUNS = [\n+    TrainConfig(learning_rate=0.009, weight_decay=1.0,\n+                lr_schedule=s, warmup_percent=w)\n+    for s, w in [(\"wsd0.2\", 0.0), (\"wsd0.2\", 0.2), (\"linear\", 0.1)]\n+]\n```",
+  "questions": [
+   {
+    "n": 14,
+    "format": "rank",
+    "text": "Rank A–C from **lowest (best) to highest (worst)** final validation loss.",
+    "options": [
+     {
+      "key": "A",
+      "label": "lr_schedule wsd0.2, warmup_percent 0.0"
+     },
+     {
+      "key": "B",
+      "label": "lr_schedule wsd0.2, warmup_percent 0.2"
+     },
+     {
+      "key": "C",
+      "label": "lr_schedule linear, warmup_percent 0.1"
+     }
+    ],
+    "prediction": [
+     "C",
+     "B",
+     "A"
+    ],
+    "reasoning": "wd 1.0 is too strong for all three. Warmup protects against jumping straight to a high LR, so A (no warmup) is worst. Linear decay beats holding the peak LR, so C is best.",
+    "result": [
+     "C",
+     "B",
+     "A"
+    ],
+    "values": {
+     "A": "3.358",
+     "B": "3.209",
+     "C": "3.058"
+    },
+    "verdict": "✅",
+    "note": "Gaps of 0.15 between runs, about 50× the run-to-run SD. Even C is +0.13 behind the default recipe: wd 1.0 at lr 9e-3 is far too strong (lr × wd × steps ≈ 84). A's curve spikes repeatedly early on.",
+    "plots": [
+     "p1_medium.png"
+    ]
+   }
+  ],
+  "why": "The handout gives this question's exact diff, so all three options were run to check the prediction.",
+  "runs": [
+   {
+    "group": "quiz-medium",
+    "n": 3,
+    "what": "lr 9e-3, wd 1.0 × (wsd0.2 0% warmup, wsd0.2 20%, linear 10%)",
+    "why": "Options A, B, C"
+   }
+  ],
+  "whyShort": "Run the handout's exact three options to check the prediction."
+ },
+ {
+  "key": "p2a",
+  "problem": "Problem 2",
+  "part": "(a) Pre-registered scaling predictions",
+  "page": "p. 10",
+  "title": "Fit d4–d9, then predict the bigger models",
+  "handout": "Build 4 scaling law plots across the d4 to d9 scale, testing the following variations of the d8 model: 1) baseline, 2) constant LR schedule, 3) linear LR schedule, dropout = 0.2, 4) linear LR schedule, learning rate = 0.03. Before training d8 and d9, pre-register your scaling predictions, and then run d8 and d9. **What is your best prediction for scales far out, all the way to d20?**",
+  "questions": [
+   {
+    "n": 3,
+    "format": "choice",
+    "text": "How does the **dropout-0.2 penalty** (dropout − baseline) behave as models get deeper, toward d20?",
+    "options": [
+     {
+      "key": "a",
+      "label": "It grows"
+     },
+     {
+      "key": "b",
+      "label": "It shrinks but stays clearly positive"
+     },
+     {
+      "key": "c",
+      "label": "It shrinks to ≈ 0: big models get close to the baseline"
+     }
+    ],
+    "prediction": [
+     "c"
+    ],
+    "reasoning": "d20 is overparameterized, so dropout regularizes and gets close to the baseline.",
+    "result": [
+     "b"
+    ],
+    "verdict": "🟡",
+    "note": "Penalty: +0.170 (d5) → +0.105 (d10) → +0.106 (d11). It narrows, then stalls; dropout never beats the baseline. Every run sees each token once, so there is nothing to overfit (baseline val − train ≈ +0.03). d20 would see ~1.3 tokens per parameter: data-starved, not overparameterized.",
+    "plots": [
+     "p2a_dropout_gap.png"
+    ]
+   },
+   {
+    "n": 4,
+    "format": "number",
+    "text": "**Baseline:** fit a power law to d4–d9. Predict final val loss at **d10** and **d11**.",
+    "prediction": "d10 **2.844**, d11 **2.813**",
+    "result": "d10 **2.849** (+0.005), d11 **2.810** (−0.003)",
+    "verdict": "✅",
+    "note": "Both errors are inside the run-to-run noise (seed SD ≈ 0.003): the extrapolation is as good as a rerun.",
+    "plots": [
+     "p2a_baseline.png"
+    ]
+   },
+   {
+    "n": 5,
+    "format": "number",
+    "text": "**Dropout 0.2:** fit d4–d9. Predict **d10** and **d11**.",
+    "prediction": "d10 **2.947**, d11 **2.899**",
+    "result": "d10 **2.954** (+0.007), d11 **2.916** (+0.017)",
+    "verdict": "🟡",
+    "note": "d11 missed by ~6 seed SDs. The fit's floor ε ≈ 0.07 was implausible to begin with.",
+    "plots": [
+     "p2a_dropout.png"
+    ]
+   },
+   {
+    "n": 6,
+    "format": "number",
+    "text": "**lr 3e-2:** fit d4–d9. Predict **d10** and **d11**.",
+    "prediction": "d10 **2.985**, d11 **2.969**",
+    "result": "d10 **2.962** (−0.022), d11 **2.928** (−0.041)",
+    "verdict": "❌",
+    "note": "The fit read the flattening at d8–d9 as a floor, but the bigger models did better. A mistuned recipe gives a fit that reflects the mistuning.",
+    "plots": [
+     "p2a_lr3e-2.png"
+    ]
+   }
+  ],
+  "why": "The handout's four recipes on the d4–d9 ladder. Then predictions for d10 and d11 were written down from the d4–d9 fits *before* training them, to test whether a small-model fit extrapolates. lr 3e-2 had missed d9 by +0.045, so it was extended too.",
+  "runs": [
+   {
+    "group": "p2 (a) recipes",
+    "n": 24,
+    "what": "baseline, constant schedule, dropout 0.2, lr 3e-2 × d4–d9",
+    "why": "The handout's four scaling plots"
+   },
+   {
+    "group": "p2-a-extrapolation",
+    "n": 4,
+    "what": "baseline and dropout 0.2 at d10, d11",
+    "why": "Check the pre-registered predictions"
+   },
+   {
+    "group": "p2-c4-lr3e-2-extension",
+    "n": 2,
+    "what": "lr 3e-2 at d10, d11",
+    "why": "Does its bend grow or diverge?"
+   }
+  ],
+  "whyShort": "The handout's four recipes on d4–d9, then pre-registered d10/d11 predictions to test extrapolation."
+ },
+ {
+  "key": "p2b",
+  "problem": "Problem 2",
+  "part": "(b) Change the slope, keep the law",
+  "page": "p. 10",
+  "title": "Change the slope: width-scaled lr, and data scaling",
+  "handout": "Find interventions which **alter the slope without destroying a useful scaling trend**. Explore the hyperparameter set from section 1, and consider both model size scaling and data scaling. Identify new cases where the scaling law slopes vary, but still remain within the linear regime.",
+  "questions": [
+   {
+    "n": 7,
+    "format": "choice",
+    "text": "**b1:** lr = 3e-3 · 8/depth (smaller lr for wider models), d4–d9. What happens to the scaling law?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Steeper slope, still a clean power law"
+     },
+     {
+      "key": "b",
+      "label": "Slope essentially unchanged"
+     },
+     {
+      "key": "c",
+      "label": "The power law breaks"
+     }
+    ],
+    "prediction": [
+     "a"
+    ],
+    "result": [
+     "b"
+    ],
+    "verdict": "❌",
+    "note": "α 0.240 → 0.233; every depth within 0.006 of the baseline. lr 3e-3 is already close to optimal across d4–d9, so rescaling it with width barely moves anything.",
+    "plots": [
+     "p2b_width_lr.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "**b2:** d8 trained on half the fresh tokens (307M instead of 614M). How much worse is the final loss?",
+    "options": [
+     {
+      "key": "a",
+      "label": "< 0.05"
+     },
+     {
+      "key": "b",
+      "label": "0.05 – 0.2"
+     },
+     {
+      "key": "c",
+      "label": "> 0.2"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "**+0.133** (3.059 vs 2.926). Loss vs tokens: 4.399 (38M), 3.549, 3.232, 3.059, 2.926 (614M). The fit L ≈ 0.09·(D/614M)^-1.03 + 2.85 is dominated by the 38M run (only 586 steps), so treat its exponent as rough.",
+    "plots": [
+     "p2b_data.png"
+    ]
+   }
+  ],
+  "why": "Two candidates for a different slope that keeps a power law: the handout's own scaling recipe shrinks the lr with width (lr ∝ C^-1/6), so **b1** tests that on the d4–d9 ladder. **b2** is the other axis the handout asks about: data instead of model size.",
+  "runs": [
+   {
+    "group": "p2-b1-width-lr",
+    "n": 5,
+    "what": "lr = 3e-3 · 8/depth, d4–d7 and d9 (d8 = baseline)",
+    "why": "Change the slope with model size"
+   },
+   {
+    "group": "p2-b2-data-scaling",
+    "n": 4,
+    "what": "d8 on 38M, 77M, 154M, 307M fresh tokens",
+    "why": "Loss vs data, one pass"
+   }
+  ],
+  "whyShort": "Width-scaled lr (the handout's own scaling recipe) for model size, and fewer fresh tokens for data."
+ },
+ {
+  "key": "p2c",
+  "problem": "Problem 2",
+  "part": "(c) Break the scaling law",
+  "page": "p. 10",
+  "title": "Interventions that break the power law",
+  "handout": "Find interventions (potentially radical ones) within our hyperparameter space which lead to **strong deviations from the power law** functional form. What types of intervention seem to really break scaling laws, and in what compute regimes and scaling axes does this happen?",
+  "questions": [
+   {
+    "n": 8,
+    "format": "choice",
+    "text": "**c1:** 38M unique tokens × 16 epochs (same 614M tokens trained), d4–d8. Shape of the curve?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Still a power law, just higher"
+     },
+     {
+      "key": "b",
+      "label": "Bends upward: bigger models get worse"
+     },
+     {
+      "key": "c",
+      "label": "Flat"
+     }
+    ],
+    "prediction": [
+     "b"
+    ],
+    "result": [
+     "b"
+    ],
+    "verdict": "✅",
+    "note": "Best at **d5 (3.346)**, rising to 3.519 at d8. Bigger models memorize the 38M tokens faster: d8 val − train = 1.05.",
+    "plots": [
+     "p2c_c1.png"
+    ]
+   },
+   {
+    "n": 9,
+    "format": "choice",
+    "text": "**c2:** no QK-norm, lr 1e-2, d4–d8. What happens across depth?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Fine at every depth"
+     },
+     {
+      "key": "b",
+      "label": "Larger models spike or diverge first"
+     },
+     {
+      "key": "c",
+      "label": "Smaller models break first"
+     }
+    ],
+    "prediction": [
+     "b"
+    ],
+    "result": [
+     "b"
+    ],
+    "verdict": "✅",
+    "note": "d4–d5 fine (3.300, 3.259), then d6 **3.815** → d8 **4.165**. This changes two things at once; Q6 and Q8 separate them.",
+    "plots": [
+     "p2c_c2.png"
+    ]
+   },
+   {
+    "n": 10,
+    "format": "choice",
+    "text": "**c3:** bs 1024, lr 1.2e-2 (586 steps). Gap to the baseline across depth?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Constant gap (same slope)"
+     },
+     {
+      "key": "b",
+      "label": "Gap changes with depth"
+     }
+    ],
+    "prediction": [
+     "b"
+    ],
+    "result": [
+     "b"
+    ],
+    "verdict": "✅",
+    "note": "Gap grows from **+0.158** (d4) to **+0.297** (d8): bigger models need more steps, and bs 1024 leaves only 586.",
+    "plots": [
+     "p2c_c3.png"
+    ]
+   },
+   {
+    "n": 11,
+    "format": "claims",
+    "text": "**c5:** the c1 repeated data + dropout 0.2, d4–d8. Compare with the baseline and with c1.",
+    "claims": [
+     {
+      "text": "Won't beat the fresh-data baseline",
+      "verdict": "✅",
+      "result": "above the baseline at every depth"
+     },
+     {
+      "text": "Beats c1 (no dropout) as overfitting grows",
+      "verdict": "✅",
+      "result": "vs c1: +0.074 (d4), +0.010 (d5), −0.103, −0.237, −0.367 (d8)"
+     }
+    ],
+    "verdict": "✅",
+    "note": "With dropout, loss **falls with depth again** (3.468 at d4 → 3.151 at d8): dropout brings back a working scaling law on repeated data.",
+    "plots": [
+     "p2c_c5.png"
+    ]
+   },
+   {
+    "n": 12,
+    "format": "claims",
+    "text": "**c5**, sharper version: three specific claims.",
+    "claims": [
+     {
+      "text": "Above the baseline at every depth",
+      "verdict": "✅",
+      "result": "yes"
+     },
+     {
+      "text": "Beats c1 at d6–d8 but not at d4",
+      "verdict": "✅",
+      "result": "crossover at d5–d6"
+     },
+     {
+      "text": "val − train at d8 < 0.5 (c1: 1.05)",
+      "verdict": "✅",
+      "result": "0.146"
+     }
+    ],
+    "verdict": "✅",
+    "note": "Caveat: c5's train loss is measured with dropout on, so it is inflated and the gap looks smaller than it is."
+   },
+   {
+    "n": 13,
+    "format": "claims",
+    "text": "**c6:** no QK-norm at the normal lr 3e-3, d4–d8. Is c2's blow-up caused by removing QK-norm alone?",
+    "claims": [
+     {
+      "text": "No blow-up like c2",
+      "verdict": "✅",
+      "result": "none"
+     },
+     {
+      "text": "Falls further behind the baseline as depth grows",
+      "verdict": "🟡",
+      "result": "+0.011, +0.021, +0.027, then flat +0.018, +0.024"
+     },
+     {
+      "text": "QK-norm barely matters at lr 3e-3",
+      "verdict": "✅",
+      "result": "costs 0.01–0.03"
+     }
+    ],
+    "verdict": "🟡",
+    "note": "So c2's collapse came from the **combination** of no QK-norm and high lr.",
+    "plots": [
+     "p2c_qk.png"
+    ]
+   },
+   {
+    "n": 18,
+    "format": "choice",
+    "text": "**c8:** d8 with 1 / 4 / 16 / 64 epochs of repeated data × dropout 0 / 0.2 / 0.4. Does the best dropout rate grow with the number of epochs?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Yes"
+     },
+     {
+      "key": "b",
+      "label": "No, one dropout rate wins everywhere"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "a"
+    ],
+    "verdict": "—",
+    "note": "Best dropout: 0 at 1–4 epochs, 0.2 at 16, 0.4 at 64. 64 epochs without dropout: val **9.87**.",
+    "plots": [
+     "p2c_c8.png"
+    ]
+   },
+   {
+    "n": 19,
+    "format": "choice",
+    "text": "**c7:** keep QK-norm, lr 1e-2, d4–d8. Does high lr alone break the law?",
+    "options": [
+     {
+      "key": "a",
+      "label": "No effect"
+     },
+     {
+      "key": "b",
+      "label": "Small cost that grows with depth, no blow-up"
+     },
+     {
+      "key": "c",
+      "label": "Blow-up like c2"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "verdict": "—",
+    "note": "−0.003, −0.002 at d4–d5, then +0.009, +0.013, +0.024 (d8). The 2×2: no QK-norm alone costs 0.01–0.03, high lr alone 0–0.02, **both together** up to +1.2. An interaction, not a sum.",
+    "plots": [
+     "p2c_qk.png"
+    ]
+   }
+  ],
+  "why": "Three ways to break the law from different directions: **data** (c1: repeat a small set, so bigger models memorize), **stability** (c2: remove QK-norm at a high lr; attention logits grow with width), and **optimization steps** (c3: batch 1024 leaves 586 steps). c2 changed two things at once, so c6 and c7 complete the QK-norm × lr 2×2. c5 and c8 test whether dropout repairs the repeated-data break.",
+  "runs": [
+   {
+    "group": "p2-c1-repeated-data",
+    "n": 5,
+    "what": "38M unique tokens × 16 epochs, d4–d8",
+    "why": "Data-limited regime"
+   },
+   {
+    "group": "p2-c2-no-qknorm-lr1e-2",
+    "n": 5,
+    "what": "no QK-norm, lr 1e-2, d4–d8",
+    "why": "Instability that grows with width"
+   },
+   {
+    "group": "p2-c3-bs1024",
+    "n": 5,
+    "what": "batch 1024, lr 1.2e-2, d4–d8",
+    "why": "Step-limited regime"
+   },
+   {
+    "group": "p2-c5-repeated-data-dropout0.2",
+    "n": 5,
+    "what": "c1 + dropout 0.2",
+    "why": "Does dropout fix the repeated-data break?"
+   },
+   {
+    "group": "p2-c6-no-qknorm-lr3e-3",
+    "n": 5,
+    "what": "no QK-norm at lr 3e-3",
+    "why": "Isolate QK-norm from c2"
+   },
+   {
+    "group": "p2-c7-qknorm-lr1e-2",
+    "n": 4,
+    "what": "QK-norm at lr 1e-2, d4–d7",
+    "why": "Isolate the lr from c2 (d8 exists)"
+   },
+   {
+    "group": "p2-c8-epochs-dropout",
+    "n": 6,
+    "what": "d8: 4 / 16 / 64 epochs × dropout 0 / 0.2 / 0.4",
+    "why": "Does the best dropout rise with repetition?"
+   }
+  ],
+  "whyShort": "Break the law three ways (repeated data, instability, too few steps), then isolate causes (QK-norm × lr, dropout × epochs)."
+ },
+ {
+  "key": "p3ab",
+  "problem": "Problem 3",
+  "part": "(a), (b) Sources of variation",
+  "page": "p. 13",
+  "title": "How much does the final loss vary, and from what?",
+  "handout": "(a) First, vary all 3 natural sources of variation, and look at the distribution of terminal losses and variability of the train loss curve. **What is the general order of magnitude of loss variation?**\n\n(b) Isolate the 3 sources of variation, and see **what fraction of the full variation** you end up with when you vary each one.",
+  "questions": [
+   {
+    "n": 15,
+    "format": "number",
+    "text": "Init seed only (deterministic kernels, fixed data order, 4 seeds). **SD of final val loss?**",
+    "prediction": null,
+    "result": "SD **0.0028** (2.9240, 2.9272, 2.9281, 2.9309)",
+    "verdict": "—",
+    "note": "This is the noise floor: differences below ~0.005 between two single runs are not meaningful.",
+    "plots": [
+     "p3ab_sources.png"
+    ]
+   },
+   {
+    "n": 20,
+    "format": "choice",
+    "text": "Data order only (fixed init). Spread compared with init only?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Larger than init only"
+     },
+     {
+      "key": "b",
+      "label": "About the same or smaller"
+     }
+    ],
+    "prediction": [
+     "b"
+    ],
+    "reasoning": "It depends on what share of the data points the order changes.",
+    "result": [
+     "b"
+    ],
+    "verdict": "✅",
+    "note": "SD **0.0014** vs 0.0028. The reshuffle changes 100% of the batch order but 0% of the content; over 9,375 steps the order mostly averages out. With n=4 each SD is good to only ±40%."
+   },
+   {
+    "n": 21,
+    "format": "choice",
+    "text": "All sources together (init + data seed + kernels, seeds 4–13). Spread compared with init only?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Bigger than init only"
+     },
+     {
+      "key": "b",
+      "label": "About the same as init only"
+     },
+     {
+      "key": "c",
+      "label": "Smaller"
+     }
+    ],
+    "prediction": [
+     "a"
+    ],
+    "result": [
+     "b"
+    ],
+    "verdict": "❌",
+    "note": "SD **0.0028** (n=10). Independent sources add as variances: √(0.0028² + 0.0014²) = 0.0031, only 11% above init alone, inside the ±25% uncertainty of a 10-seed SD. The biggest source dominates."
+   }
+  ],
+  "why": "To split the variation by source, two identical deterministic runs first confirm that nothing else varies (they match exactly). Then only the init seed or only the data order is varied, and finally everything at once with normal kernels, using the handout's seeds 4–13.",
+  "runs": [
+   {
+    "group": "deterministic-reference",
+    "n": 2,
+    "what": "two identical deterministic runs",
+    "why": "Is the setup deterministic? (yes, exactly)"
+   },
+   {
+    "group": "p3-init-seed",
+    "n": 3,
+    "what": "model seed 1, 2, 3 (+ reference 42)",
+    "why": "Init only"
+   },
+   {
+    "group": "p3-data-seed",
+    "n": 3,
+    "what": "data order 1, 2, 3 (+ reference 42)",
+    "why": "Data order only"
+   },
+   {
+    "group": "p3-seeds (standard)",
+    "n": 10,
+    "what": "paired seeds 4–13, normal kernels",
+    "why": "All sources together"
+   }
+  ],
+  "whyShort": "Confirm exact determinism, then vary init only, data order only, and everything at once."
+ },
+ {
+  "key": "p3c",
+  "problem": "Problem 3",
+  "part": "(c) Variation vs model capability",
+  "page": "p. 13",
+  "title": "Does the seed spread shrink for bigger models?",
+  "handout": "Explore hyperparameter variations. Do any choices of hyperparameters significantly change the variability? **For more capable (larger/longer training) models with lower losses, how does the run-to-run variation change?**",
+  "questions": [
+   {
+    "n": 24,
+    "format": "choice",
+    "pending": true,
+    "text": "Standard recipe, init + data seed varied. 8 seeds at **d6**, 8 at **d10**, vs **d8** (SD 0.0028, n=10). As the model gets bigger, the seed SD…",
+    "options": [
+     {
+      "key": "a",
+      "label": "Shrinks"
+     },
+     {
+      "key": "b",
+      "label": "Stays flat (within noise)"
+     },
+     {
+      "key": "c",
+      "label": "Grows"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "resultDetail": "| Depth | n | Mean val loss | SD |\n|---|---|---|---|\n| d6 | 8 | 3.062 | **0.0028** |\n| d8 | 10 | 2.930 | **0.0028** |\n| d10 | 8 | 2.847 | **0.0022** |",
+    "note": "d6 and d8 are identical; d10 is 23% lower, but an 8-seed SD is only good to ±27% (F-test d6 vs d10: p ≈ 0.49). A 0.2 drop in loss did not measurably change the noise: the seed SD is set by the recipe (lr moved it 2.1×, see P4 example), not by size.",
+    "plots": [
+     "p3c_capability_spread.png"
+    ]
+   }
+  ],
+  "why": "\"More capable\" was made concrete as depth: the same paired seeds and recipe at d6 and d10, around the d8 set from P3(a). With 8 seeds an SD is only good to about ±27%, so only a large trend would show.",
+  "runs": [
+   {
+    "group": "p3-capability",
+    "n": 16,
+    "what": "8 seeds at d6, 8 seeds at d10",
+    "why": "Does the spread shrink as loss falls?"
+   }
+  ],
+  "whyShort": "Same seeds and recipe at d6 and d10: does the spread shrink as the loss falls?"
+ },
+ {
+  "key": "p4a",
+  "problem": "Problem 4",
+  "part": "(a) Change a single data point",
+  "page": "p. 14",
+  "title": "One token, one sequence",
+  "handout": "Explore changing a single data point (adding, deleting, etc.) during the training process, while fixing all sources of randomness. **How much variation do you get in terminal training loss?**\n\n```\nRUNS = [\n    TrainConfig(deterministic=True),\n    TrainConfig(deterministic=True, perturb_one_token=True),\n]\n```",
+  "questions": [
+   {
+    "n": 16,
+    "format": "number",
+    "text": "Flip **one token** (row 0, position 100 → id 17). Final-loss gap vs the deterministic reference (2.9272)?",
+    "prediction": null,
+    "result": "**−0.00044** (2.9268): about 1/7 of the init-seed SD",
+    "verdict": "—",
+    "note": "One token out of 614M visibly changes the final loss, but the divergence stays small."
+   },
+   {
+    "n": 25,
+    "format": "choice",
+    "pending": true,
+    "text": "Change **one sequence** of 600k: **replace** the first sequence with a held-out one (one row differs), **delete** it, or **insert** a held-out sequence first (both shift every batch by one row). Compared with the 1-token flip (−0.00044), the gaps are…",
+    "options": [
+     {
+      "key": "a",
+      "label": "Much bigger (> 3× the flip)"
+     },
+     {
+      "key": "b",
+      "label": "Same order (⅓× to 3×)"
+     },
+     {
+      "key": "c",
+      "label": "Much smaller (< ⅓×)"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "verdict": "",
+    "note": "All four perturbations sit within ±1/3 of the init-seed SD."
+   },
+   {
+    "n": 25,
+    "format": "choice",
+    "pending": true,
+    "sub": "b",
+    "text": "Which of the three moves the final loss **most**?",
+    "options": [
+     {
+      "key": "a",
+      "label": "replace"
+     },
+     {
+      "key": "b",
+      "label": "delete"
+     },
+     {
+      "key": "c",
+      "label": "insert"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "c"
+    ],
+    "resultDetail": "| Change | Final val − reference |\n|---|---|\n| 1 token flipped | −0.00044 |\n| replace first sequence | −0.00035 |\n| delete first sequence | −0.00044 |\n| insert a sequence first | **−0.00088** |",
+    "note": "Insert moves most (2×), but these are single samples: the ranking among them is not meaningful. Delete and insert re-batch all 600k sequences yet land where one flipped token lands: the final loss cares about roughly what was seen, not the exact batching. All are negative: the reference sits slightly high in its neighbourhood.",
+    "plots": [
+     "p4_data_point.png"
+    ]
+   }
+  ],
+  "why": "Fix every source of randomness (deterministic kernels, same seeds), then change exactly one data item. First a single token; then whole sequences, where delete and insert also shift every later batch by one row.",
+  "runs": [
+   {
+    "group": "p4-token-flip",
+    "n": 1,
+    "what": "row 0, position 100 → token 17",
+    "why": "Smallest possible data change"
+   },
+   {
+    "group": "p4-data-point",
+    "n": 3,
+    "what": "replace / delete / insert the first sequence",
+    "why": "The handout's adding / deleting a data point"
+   }
+  ],
+  "whyShort": "Freeze all randomness, change one token, then one whole sequence (replace / delete / insert)."
+ },
+ {
+  "key": "p4b",
+  "problem": "Problem 4",
+  "part": "(b) Size and timing of a perturbation",
+  "page": "p. 14",
+  "title": "Kick the weights: when and how hard",
+  "handout": "Continue to fix all standard sources of randomness. Track the loss variation over time and understand **how the magnitude of the perturbation at time T, and the number of steps we take after T**, both affect the run-to-run variation.",
+  "questions": [
+   {
+    "n": 17,
+    "format": "choice",
+    "text": "Add Gaussian weight noise (SD 1e-6 / 1e-4 / 1e-2) at step 1000, and 1e-4 at steps 100 … 8000. Which matters more for the final gap?",
+    "options": [
+     {
+      "key": "a",
+      "label": "The size of the kick"
+     },
+     {
+      "key": "b",
+      "label": "When the kick happens (earlier = bigger effect)"
+     },
+     {
+      "key": "c",
+      "label": "Neither: every kick vanishes"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "verdict": "—",
+    "resultDetail": "| Perturbation | Final val − reference |\n|---|---|\n| noise 1e-6 at step 1000 | −0.00035 |\n| noise 1e-4 at step 1000 | −0.00031 |\n| noise 1e-2 at step 1000 | −0.00023 |\n| noise 1e-4 at step 4000 | −0.00001 |\n| noise 1e-4 at step 8000 | −0.00001 |",
+    "note": "At T=1000 a 10,000× bigger kick leaves the same gap: once perturbed, the run de-correlates to a nearby trajectory regardless of size. Late kicks barely show because the lr has decayed and few steps remain.",
+    "plots": [
+     "p4b_noise.png"
+    ]
+   }
+  ],
+  "why": "Gaussian noise added to every weight at one step T, scaled to each weight's RMS. Size sweep at T = 1000 (1e-6, 1e-4, 1e-2) and timing sweep at 1e-4 (T = 100 … 8000), plus a big kick late, to separate *how hard* from *when*.",
+  "runs": [
+   {
+    "group": "p4-weight-noise",
+    "n": 8,
+    "what": "size 1e-6 / 1e-4 / 1e-2 at T=1000; 1e-4 at T=100, 4000, 6000, 8000; 1e-2 at T=8000",
+    "why": "Magnitude vs timing of a perturbation"
+   }
+  ],
+  "whyShort": "Kick the weights with noise: vary the size at one step, and the step at one size."
+ },
+ {
+  "key": "p4-example",
+  "problem": "Problem 4",
+  "part": "Example question · Medium",
+  "page": "p. 14",
+  "title": "Which change doubles the seed SD?",
+  "handout": "Train the standard d8 recipe at paired model/data seeds 4 through 13. Independently repeat this ten-seed experiment with (A) global batch size 16 instead of 64 and (B) peak LR 0.009 instead of 0.003. Assume the same GPU is used for all 30 runs.\n\n```\n+RUNS = [\n+    TrainConfig(model_seed=seed, data_seed=seed, **changes)\n+    for label, changes in [\n+        (\"standard\", {}),\n+        (\"batch16\", {\"batch_size\": 16}),\n+        (\"lr009\", {\"learning_rate\": 0.009}),\n+    ]\n+    for seed in range(4, 14)\n+]\n```",
+  "questions": [
+   {
+    "n": 22,
+    "format": "choice",
+    "text": "Which independent change makes the sample standard deviation of final validation loss **more than twice** that of the standard recipe?",
+    "options": [
+     {
+      "key": "1",
+      "label": "Only the smaller batch"
+     },
+     {
+      "key": "2",
+      "label": "Only the higher learning rate"
+     },
+     {
+      "key": "3",
+      "label": "Both changes"
+     },
+     {
+      "key": "4",
+      "label": "Neither change"
+     }
+    ],
+    "prediction": [
+     "1"
+    ],
+    "reasoning": "bs 16 means 4× more steps, so more room for runs to drift apart. lr 0.009 won't double it.",
+    "result": [
+     "2"
+    ],
+    "verdict": "❌",
+    "resultDetail": "| Recipe | SD (10 seeds) | × standard |\n|---|---|---|\n| standard | 0.0028 | 1.00 |\n| batch 16 | 0.0034 | 1.21 |\n| lr 0.009 | **0.0059** | **2.10** |",
+    "note": "bs 16: more steps, but each is a smaller, noisier move, and the noise averages out over 4× as many updates. lr 0.009: a recipe near the edge of stability amplifies every seed difference (P4). Caveat: 2.10× sits right on the threshold, and a 10-seed SD is uncertain by ±25%.",
+    "plots": [
+     "p4_example.png"
+    ]
+   }
+  ],
+  "why": "The handout's exact 30-run diff. The 10 standard runs are shared with P3(a).",
+  "runs": [
+   {
+    "group": "p3-seeds (batch16)",
+    "n": 10,
+    "what": "batch 16, seeds 4–13",
+    "why": "Option A"
+   },
+   {
+    "group": "p3-seeds (lr009)",
+    "n": 10,
+    "what": "lr 0.009, seeds 4–13",
+    "why": "Option B"
+   },
+   {
+    "group": "reused",
+    "n": 0,
+    "what": "standard, seeds 4–13 (P3 a)",
+    "why": "Baseline spread"
+   }
+  ],
+  "whyShort": "The handout's exact 30-run diff (10 standard seeds shared with P3)."
+ },
+ {
+  "key": "p5-abc",
+  "problem": "Problem 5",
+  "part": "(a)–(c) Reading loss curves",
+  "page": "p. 15",
+  "title": "What shapes the loss curve, macro and micro",
+  "handout": "(a) Look at your hyperparameter runs that vary lr, β1, batch size and the lr schedule. **What changes the macro loss-curve shapes, and how?** (0–5 runs)\n\n(b) The microstructure: **what increases or decreases the smoothness** of the loss curve? Start with batch size, **but is this the only one?** (0 runs)\n\n(c) Look back at all your old runs. **Which ones changed the loss-curve shape** (macro or micro)? Build a mental model of good vs bad training. (0 runs)",
+  "why": "No new runs: every finished d8 run (134 with batch ≤ 512) was reused. Many of them saw **exactly the same batches in the same order**, so subtracting one curve from another cancels the batch difficulty and leaves only what the optimizer itself added. That separates the two kinds of noise that (b) asks about.",
+  "runs": [
+   {
+    "group": "reused",
+    "n": 0,
+    "what": "134 finished d8 runs from P1–P4, P6",
+    "why": "Same-batch comparisons separate data noise from optimizer noise"
+   }
+  ],
+  "questions": [
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Constant lr vs linear decay, same peak lr, both with warmup. The constant curve…",
+    "options": [
+     {
+      "key": "a",
+      "label": "is worse from the very start"
+     },
+     {
+      "key": "b",
+      "label": "tracks linear early, then flattens while linear keeps dropping"
+     },
+     {
+      "key": "c",
+      "label": "is better early and worse late"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "Healthy shape: a fast early drop, a steady decline, then an **extra drop in the last ~20%** as the lr decays. Constant never gets that last drop. Too-low lr: smooth but slow, still falling steeply at the end. Too-high lr: noisy middle that catches up during the decay.",
+    "plots": [
+     "recipe_constant.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Make the batch **4× larger**. The visible step-to-step wiggle of the train loss…",
+    "options": [
+     {
+      "key": "a",
+      "label": "÷ 4"
+     },
+     {
+      "key": "b",
+      "label": "÷ 2"
+     },
+     {
+      "key": "c",
+      "label": "unchanged"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "Pure averaging: noise ∝ 1/√batch. 0.078 (16) → 0.039 (64) → 0.020 (256). At batch 64, every lr, schedule, warmup and wd setting gives 0.039–0.040.",
+    "plots": [
+     "p5_noise_bs.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Is batch size the **only** knob for smoothness?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Yes, nothing else changes it"
+     },
+     {
+      "key": "b",
+      "label": "No: the lr changes the visible wiggle as much as batch size does"
+     },
+     {
+      "key": "c",
+      "label": "Almost: the lr adds a second layer ~10× smaller, visible only as spikes or after subtracting the batch noise"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "c"
+    ],
+    "note": "Two runs on the same batches have **99.3–99.6% correlated** wiggles, even at 10× different lrs. Subtract them and what is left (the optimizer's own noise) is ~0.003, rising with lr (0.007 at 3e-2) and with lr × wd. It also follows the *current* lr: in the last 15%, constant lr is at 0.0057, linear decay at 0.0025.",
+    "plots": [
+     "p5_opt_noise.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Which past runs had **loss spikes**? (tick all that apply)",
+    "options": [
+     {
+      "key": "a",
+      "label": "constant lr 3e-3"
+     },
+     {
+      "key": "b",
+      "label": "no QK-norm, lr 1e-2 (P2 c2)"
+     },
+     {
+      "key": "c",
+      "label": "lr 9e-3, wd 1.0, no warmup (P1 medium A)"
+     },
+     {
+      "key": "d",
+      "label": "lr 3e-2 (several runs)"
+     },
+     {
+      "key": "e",
+      "label": "batch 16"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b",
+     "c",
+     "d"
+    ],
+    "note": "68 of 76 comparable runs have no spikes. **Every spiky run has peak lr ≥ 9e-3**; warmup and QK-norm are what keep a high lr stable. Clipping does not prevent spikes, because Adam rescales clipped gradients anyway.",
+    "plots": [
+     "p5_spikes.png"
+    ],
+    "resultDetail": "| run | spikes (> 0.1 above the same-batch reference) |\n|---|---|\n| lr 9e-3, wd 1.0, no warmup | **480** |\n| no QK-norm, lr 1e-2 | **104** |\n| lr 1e-2, wd 0.3 | 9 |\n| lr 3e-2 (repeats, 3% warmup, no clip) | 1–7 |\n| constant lr 3e-3 | 0 (a plateau instead) |",
+    "multi": true
+   }
+  ],
+  "whyShort": "No new runs: same-batch comparisons across 134 finished runs separate data noise from optimizer noise."
+ },
+ {
+  "key": "p5-example",
+  "problem": "Problem 5",
+  "part": "Example question · Easy",
+  "page": "p. 16",
+  "title": "Loss-curve augury: whose run is this?",
+  "handout": "You are a training run babysitter, monitoring your friend's d8 training run loss curve. After a short while, you see the following loss curve.\n\n```\n+RUNS = [\n+    TrainConfig(),\n+    TrainConfig(batch_size=256),\n+    TrainConfig(learning_rate=0.0003),\n+    TrainConfig(learning_rate=0.009),\n+]\n```",
+  "handoutPlots": [
+   "p5_question.png"
+  ],
+  "questions": [
+   {
+    "n": 23,
+    "format": "choice",
+    "sub": "a",
+    "text": "Based on this loss curve, which run configuration was it?",
+    "options": [
+     {
+      "key": "A",
+      "label": "Standard d8 (no diff)"
+     },
+     {
+      "key": "B",
+      "label": "Batch size 256"
+     },
+     {
+      "key": "C",
+      "label": "Learning rate 0.0003"
+     },
+     {
+      "key": "D",
+      "label": "Learning rate 0.009"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "D"
+    ],
+    "verdict": "—",
+    "note": "The fast early drop with a noisy, spiky start is the high-lr signature.",
+    "plots": [
+     "p5_result.png"
+    ]
+   },
+   {
+    "n": 23,
+    "format": "choice",
+    "sub": "b",
+    "text": "Terminal loss: validation-loss gap relative to the standard run (2.926)?",
+    "options": [
+     {
+      "key": "a",
+      "label": "At most +0.05"
+     },
+     {
+      "key": "b",
+      "label": "More than +0.05, at most +0.5"
+     },
+     {
+      "key": "c",
+      "label": "More than +0.5, but a finite final loss"
+     },
+     {
+      "key": "d",
+      "label": "Numerical divergence (non-finite loss)"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "a"
+    ],
+    "verdict": "—",
+    "resultDetail": "| Option | Final val | Gap |\n|---|---|---|\n| A standard d8 | 2.9261 | +0.000 |\n| B batch size 256 | 3.0169 | +0.091 |\n| C lr 3e-4 | 3.1473 | +0.221 |\n| **D lr 9e-3** | **2.9485** | **+0.022** |",
+    "note": "3× the best lr costs very little; 10× too low costs 10× more. The early curve sits above standard, then catches up during the decay."
+   }
+  ],
+  "why": "Three of the four candidate configs already existed from P1 with exactly these settings; only lr 0.009 was new.",
+  "runs": [
+   {
+    "group": "p5-quiz-lr009",
+    "n": 1,
+    "what": "lr 0.009",
+    "why": "Option D"
+   },
+   {
+    "group": "reused",
+    "n": 0,
+    "what": "standard, batch 256, lr 3e-4",
+    "why": "Options A–C"
+   }
+  ],
+  "whyShort": "Three of four candidates already existed; only lr 0.009 was new."
+ },
+ {
+  "key": "p6",
+  "problem": "Problem 6",
+  "part": "(a)–(c) Activations and gradient norms",
+  "page": "p. 17",
+  "title": "How activations, gradients and weights evolve, and how to move them",
+  "handout": "(a) Take the start, middle and end of a standard d8 run. Visualize the **parameter, activation, and gradient norms** across operations and layers. Build a mental model of how they evolve across training and depth. (0 runs)\n\n(b) How do your various interventions change these statistics? (0 runs)\n\n(c) **Manipulate** these values with hyperparameters. Can you make them larger or smaller uniformly? Just at the start or end of training? (0–5 runs)",
+  "why": "(a) and (b) use the RMS statistics already logged for every run. (c) needs runs: each one changes a single hyperparameter that should move the statistics in a known way. Weight decay 0 should let the weights grow, a long warmup should delay growth, and tight clipping should shrink the gradients (or, under Adam, not).",
+  "runs": [
+   {
+    "group": "p6-stats",
+    "n": 3,
+    "what": "weight decay 0; warmup 30%; grad clip 0.1",
+    "why": "One knob each to move the statistics"
+   }
+  ],
+  "questions": [
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Standard d8: across depth (layer 1 → 8), the block-output **activation RMS**…",
+    "options": [
+     {
+      "key": "a",
+      "label": "grows with depth"
+     },
+     {
+      "key": "b",
+      "label": "is flat"
+     },
+     {
+      "key": "c",
+      "label": "shrinks with depth"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "a"
+    ],
+    "note": "About **4–5× larger at layer 8 than layer 1**, at every point in training. Each block adds to the residual stream, so it grows with depth.",
+    "plots": [
+     "p6_layers.png"
+    ]
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Over training, the activations…",
+    "options": [
+     {
+      "key": "a",
+      "label": "grow steadily to the end"
+     },
+     {
+      "key": "b",
+      "label": "grow, then shrink during the lr decay"
+     },
+     {
+      "key": "c",
+      "label": "stay near their size at init"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "~**15×** larger by mid-training, then ~**40% smaller** by the end. As the lr decays, weight decay pulls the weights back faster than the updates push them out. The `down_proj` weights do the same: ×4 by mid-training, −12% by the end."
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "Which single change makes the weights (and activations) **much larger**?",
+    "options": [
+     {
+      "key": "a",
+      "label": "weight decay 0"
+     },
+     {
+      "key": "b",
+      "label": "warmup 30%"
+     },
+     {
+      "key": "c",
+      "label": "grad clip 0.1"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "a"
+    ],
+    "note": "wd 0: parameters **1.8×** (0.163 vs 0.089), activations **2.8×** (7.29 vs 2.58), gradients about half, loss +0.024. Weight decay sets the scale: ‖W‖ ∝ √(lr / wd).",
+    "plots": [
+     "p6_global.png"
+    ],
+    "resultDetail": "| run | final val | activation RMS | gradient RMS | parameter RMS |\n|---|---|---|---|---|\n| default | 2.926 | 2.58 | 2.3e-5 | 0.089 |\n| weight decay 0 | 2.950 | **7.29** | **1.3e-5** | **0.163** |\n| warmup 30% | 2.919 | 2.68 | 2.1e-5 | 0.093 |\n| grad clip 0.1 | 2.926 | 2.60 | 2.2e-5 | 0.089 |"
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "**Warmup 30%** instead of 1%. The statistics change…",
+    "options": [
+     {
+      "key": "a",
+      "label": "only early: growth is delayed, the end is about the same"
+     },
+     {
+      "key": "b",
+      "label": "for the whole run"
+     },
+     {
+      "key": "c",
+      "label": "not at all"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "a"
+    ],
+    "note": "Parameters and activations rise more slowly, then end at about the default values. That answers \"just at the start?\": warmup moves the statistics early only."
+   },
+   {
+    "format": "choice",
+    "pending": true,
+    "ref": "no prediction written before the run",
+    "text": "**Grad clip 0.1** (10× tighter than the default 1.0)…",
+    "options": [
+     {
+      "key": "a",
+      "label": "shrinks the updates and slows training"
+     },
+     {
+      "key": "b",
+      "label": "changes almost nothing"
+     },
+     {
+      "key": "c",
+      "label": "makes training unstable"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "b"
+    ],
+    "note": "Same loss (2.926) and same statistics. Adam divides each update by a running gradient magnitude, so scaling the whole gradient down mostly cancels out. Clipping only matters for single outlier steps."
+   }
+  ],
+  "whyShort": "One knob each (wd 0, warmup 30%, clip 0.1) to move the weight, activation and gradient statistics."
+ },
+ {
+  "key": "p7",
+  "problem": "Problem 7",
+  "part": "Own prediction problem",
+  "page": "p. 19",
+  "handoutLabel": "My question",
+  "title": "Can anything rescue no-QK-norm at lr 1e-2?",
+  "handout": "Without QK-norm, the d8 model at lr 1e-2 ends at **4.165** (standard: 2.926). Each option below changes one thing from that broken run.\n\n```\nBROKEN = dict(model_config=depth_model_config(8), qk_norm=False, learning_rate=1e-2)\nRUNS = [\n    TrainConfig(**BROKEN, warmup_percent=0.1),   # A (default 0.01)\n    TrainConfig(**BROKEN, grad_norm=0.1),        # B (default 1.0)\n    TrainConfig(**BROKEN, beta2=0.99),           # C (default 0.95)\n    TrainConfig(**{**BROKEN, \"learning_rate\": 6e-3}),  # D\n    TrainConfig(**BROKEN, model_seed=1),         # control\n]\n```",
+  "questions": [
+   {
+    "n": 26,
+    "format": "rank",
+    "text": "Rank A–D from **lowest (best) to highest (worst)** final validation loss.",
+    "options": [
+     {
+      "key": "A",
+      "label": "warmup 10%"
+     },
+     {
+      "key": "B",
+      "label": "grad clip 0.1"
+     },
+     {
+      "key": "C",
+      "label": "Adam β2 0.99"
+     },
+     {
+      "key": "D",
+      "label": "lr 6e-3"
+     }
+    ],
+    "prediction": [
+     "D",
+     "B",
+     "A",
+     "C"
+    ],
+    "reasoning": "C is worst: β2 0.99 gives too-fast updates.",
+    "result": [
+     "A",
+     "D",
+     "B",
+     "C"
+    ],
+    "values": {
+     "A": "2.948",
+     "B": "4.146",
+     "C": "4.328",
+     "D": "3.578"
+    },
+    "verdict": "🟡",
+    "note": "C worst ✅ and D ahead of B ✅, but A belongs at the top. **Warmup is a full rescue**: 2.948, the same as QK-norm at lr 1e-2 (2.950); the damage happens in the first ~100 steps at full lr. **Lower lr helps halfway.** **Clipping does nothing**: Adam divides by √v, so a smaller gradient barely shrinks the update. **β2 0.99 is worse**: the slower second-moment estimate reacts late to a spike, so the update during the spike is larger.",
+    "plots": [
+     "p7_qknorm_rescue.png"
+    ]
+   },
+   {
+    "n": 26,
+    "format": "choice",
+    "multi": true,
+    "sub": "b",
+    "text": "Which options end **below 3.0**? (tick all that apply)",
+    "options": [
+     {
+      "key": "A",
+      "label": "warmup 10%"
+     },
+     {
+      "key": "B",
+      "label": "grad clip 0.1"
+     },
+     {
+      "key": "C",
+      "label": "Adam β2 0.99"
+     },
+     {
+      "key": "D",
+      "label": "lr 6e-3"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "A"
+    ],
+    "verdict": "—"
+   },
+   {
+    "n": 26,
+    "format": "choice",
+    "sub": "c",
+    "text": "Control: the broken run with **init seed 1** instead of 42. Does it also blow up?",
+    "options": [
+     {
+      "key": "a",
+      "label": "Yes, ends near 4.1"
+     },
+     {
+      "key": "b",
+      "label": "No, seed 42 was unlucky"
+     }
+    ],
+    "prediction": null,
+    "result": [
+     "a"
+    ],
+    "verdict": "—",
+    "note": "4.131 vs 4.165: the failure is reproducible, not bad luck."
+   }
+  ],
+  "why": "c2 (no QK-norm, lr 1e-2) was the most dramatic failure in Problem 2. The question is which standard optimizer knob, if any, can rescue it without restoring QK-norm. Each option changes one thing, plus a different init seed to check that the failure is reproducible.",
+  "runs": [
+   {
+    "group": "p7-qknorm-rescue",
+    "n": 5,
+    "what": "warmup 10%, clip 0.1, β2 0.99, lr 6e-3, init seed 1",
+    "why": "Options A–D + control"
+   }
+  ],
+  "whyShort": "Can a standard optimizer knob rescue the worst P2 failure without QK-norm? Plus a seed control."
+ }
+]

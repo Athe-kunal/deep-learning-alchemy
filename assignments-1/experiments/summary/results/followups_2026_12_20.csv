@@ -1,0 +1,38 @@
+experiment,group,run,value
+p3c,d6,model-d6-lr0.003-tok614M-ds4-ms4-d6-p3-capability-v1,3.062765
+p3c,d6,model-d6-lr0.003-tok614M-ds5-ms5-d6-p3-capability-v1,3.058513
+p3c,d6,model-d6-lr0.003-tok614M-ds6-ms6-d6-p3-capability-v1,3.058548
+p3c,d6,model-d6-lr0.003-tok614M-ds7-ms7-d6-p3-capability-v1,3.065807
+p3c,d6,model-d6-lr0.003-tok614M-ds8-ms8-d6-p3-capability-v1,3.065351
+p3c,d6,model-d6-lr0.003-tok614M-ds9-ms9-d6-p3-capability-v1,3.064568
+p3c,d6,model-d6-lr0.003-tok614M-ds10-ms10-d6-p3-capability-v1,3.062477
+p3c,d6,model-d6-lr0.003-tok614M-ds11-ms11-d6-p3-capability-v1,3.061379
+p3c,d8,model-d8-lr0.003-tok614M-ds4-ms4-standard-p3-seeds-v1,2.925772
+p3c,d8,model-d8-lr0.003-tok614M-ds5-ms5-standard-p3-seeds-v1,2.928718
+p3c,d8,model-d8-lr0.003-tok614M-ds6-ms6-standard-p3-seeds-v1,2.929461
+p3c,d8,model-d8-lr0.003-tok614M-ds7-ms7-standard-p3-seeds-v1,2.932951
+p3c,d8,model-d8-lr0.003-tok614M-ds8-ms8-standard-p3-seeds-v1,2.934363
+p3c,d8,model-d8-lr0.003-tok614M-ds9-ms9-standard-p3-seeds-v1,2.932043
+p3c,d8,model-d8-lr0.003-tok614M-ds10-ms10-standard-p3-seeds-v1,2.929218
+p3c,d8,model-d8-lr0.003-tok614M-ds11-ms11-standard-p3-seeds-v1,2.934147
+p3c,d8,model-d8-lr0.003-tok614M-ds12-ms12-standard-p3-seeds-v1,2.930068
+p3c,d8,model-d8-lr0.003-tok614M-ds13-ms13-standard-p3-seeds-v1,2.927978
+p3c,d10,model-d10-lr0.003-tok614M-ds4-ms4-d10-p3-capability-v1,2.847669
+p3c,d10,model-d10-lr0.003-tok614M-ds5-ms5-d10-p3-capability-v1,2.845872
+p3c,d10,model-d10-lr0.003-tok614M-ds6-ms6-d10-p3-capability-v1,2.842934
+p3c,d10,model-d10-lr0.003-tok614M-ds7-ms7-d10-p3-capability-v1,2.849236
+p3c,d10,model-d10-lr0.003-tok614M-ds8-ms8-d10-p3-capability-v1,2.849851
+p3c,d10,model-d10-lr0.003-tok614M-ds9-ms9-d10-p3-capability-v1,2.846665
+p3c,d10,model-d10-lr0.003-tok614M-ds10-ms10-d10-p3-capability-v1,2.848127
+p3c,d10,model-d10-lr0.003-tok614M-ds11-ms11-d10-p3-capability-v1,2.846947
+p4a,"1 token flipped (P4, earlier)",model-d8-lr0.003-tok614M-deterministic-perturb1tok-p4-token-flip-v1,-0.000436
+p4a,replace first sequence,model-d8-lr0.003-tok614M-deterministic-data-replace_first-p4-data-point-v1,-0.00035
+p4a,delete first sequence,model-d8-lr0.003-tok614M-deterministic-data-delete_first-p4-data-point-v1,-0.000443
+p4a,insert a sequence first,model-d8-lr0.003-tok614M-deterministic-data-insert_first-p4-data-point-v1,-0.000875
+p7,"baseline: QK-norm, lr 3e-3",model-d8-lr0.003-tok614M-lr-tuning-v1,2.926083
+p7,"broken: no QK-norm, lr 1e-2",model-d8-lr0.01-tok614M-noqknorm-p2-c2-no-qknorm-lr1e-2-v1,4.164954
+p7,"broken, init seed 1",model-d8-lr0.01-tok614M-noqknorm-ms1-p7-qknorm-rescue-v1,4.131004
+p7,A: warmup 10%,model-d8-lr0.01-tok614M-warmup0.1-noqknorm-p7-qknorm-rescue-v1,2.947703
+p7,B: grad clip 0.1,model-d8-lr0.01-tok614M-gn0.1-noqknorm-p7-qknorm-rescue-v1,4.146067
+p7,C: β2 0.99,model-d8-lr0.01-tok614M-noqknorm-b0.99-p7-qknorm-rescue-v1,4.32802
+p7,D: lr 6e-3,model-d8-lr0.006-tok614M-noqknorm-p7-qknorm-rescue-v1,3.577503

@@ -6,6 +6,9 @@ loss difference from that reference is caused by the perturbation (check
 first that reference-1 and reference-2 match exactly).
 
 (a) One-token flip at data load (the handout's starting comparison).
+    Plus one whole sequence changed (train.py `perturb_data`): delete row 0
+    (all later rows shift up one), insert a held-out row in front (all shift
+    down one), or replace row 0 with a held-out row (nothing shifts).
 (b) Multiplicative weight noise at step T: every parameter gets
         W += scale * rms(W) * N(0, 1)
     once, after the backward pass of step T. Varies the size (scale at fixed
@@ -69,8 +72,23 @@ NOISE_RUNS = [
     noise_run(8000, 1e-4),
 ]
 
-PARTS = {"a": TOKEN_FLIP_RUNS, "b": NOISE_RUNS}
-LAUNCH_PARTS = ("a", "b")
+# (b) fill-ins, 3 runs: a very early and a mid-late 1e-4 kick (timing curve),
+#     and a big 1e-2 kick late (does size still not matter late in training?).
+NOISE_FILL_RUNS = [
+    noise_run(100, 1e-4),
+    noise_run(6000, 1e-4),
+    noise_run(8000, 1e-2),
+]
+
+DATA_POINT = "p4-data-point-v1"
+DATA_POINT_RUNS = [
+    TrainConfig(deterministic=True, perturb_data=mode, run_name_suffix=DATA_POINT, tags=(DATA_POINT,))
+    for mode in ("delete_first", "insert_first", "replace_first")
+]
+
+PARTS = {"a": TOKEN_FLIP_RUNS, "a-data": DATA_POINT_RUNS, "b": NOISE_RUNS, "b-fill": NOISE_FILL_RUNS}
+# a and b finished on 2026-12-18.
+LAUNCH_PARTS = ("a-data",)
 RUNS = [config for part in LAUNCH_PARTS for config in PARTS[part]]
 
 

@@ -1,0 +1,18 @@
+run,kind,final_val,diff_vs_reference
+model-d8-lr0.003-tok614M-deterministic-deterministic-reference-1,reference (seed 42),2.927243,0.0
+model-d8-lr0.003-tok614M-deterministic-deterministic-reference-2,determinism check,2.927243,0.0
+model-d8-lr0.003-tok614M-deterministic-ms1-p3-init-seed-v1,init seed 1,2.923979,-0.003264
+model-d8-lr0.003-tok614M-deterministic-ms2-p3-init-seed-v1,init seed 2,2.930891,0.003648
+model-d8-lr0.003-tok614M-deterministic-ms3-p3-init-seed-v1,init seed 3,2.928093,0.00085
+model-d8-lr0.003-tok614M-deterministic-ds1-p3-data-seed-v1,data seed 1,2.924918,-0.002325
+model-d8-lr0.003-tok614M-deterministic-ds2-p3-data-seed-v1,data seed 2,2.927338,9.5e-05
+model-d8-lr0.003-tok614M-deterministic-ds3-p3-data-seed-v1,data seed 3,2.928225,0.000982
+model-d8-lr0.003-tok614M-deterministic-perturb1tok-p4-token-flip-v1,1 token flipped (at load),2.926807,-0.000436
+model-d8-lr0.003-tok614M-deterministic-T1000-s1e-06-p4-weight-noise-v1,noise 1e-6 at step 1000,2.926896,-0.000347
+model-d8-lr0.003-tok614M-deterministic-T1000-s1e-04-p4-weight-noise-v1,noise 1e-4 at step 1000,2.92693,-0.000313
+model-d8-lr0.003-tok614M-deterministic-T1000-s1e-02-p4-weight-noise-v1,noise 1e-2 at step 1000,2.927009,-0.000234
+model-d8-lr0.003-tok614M-deterministic-T4000-s1e-04-p4-weight-noise-v1,noise 1e-4 at step 4000,2.92723,-1.3e-05
+model-d8-lr0.003-tok614M-deterministic-T8000-s1e-04-p4-weight-noise-v1,noise 1e-4 at step 8000,2.92723,-1.3e-05
+model-d8-lr0.003-tok614M-deterministic-T100-s1e-04-p4-weight-noise-v1,noise 1e-4 at step 100,2.926917,-0.000326
+model-d8-lr0.003-tok614M-deterministic-T6000-s1e-04-p4-weight-noise-v1,noise 1e-4 at step 6000,2.927227,-1.6e-05
+model-d8-lr0.003-tok614M-deterministic-T8000-s1e-02-p4-weight-noise-v1,noise 1e-2 at step 8000,2.927268,2.5e-05

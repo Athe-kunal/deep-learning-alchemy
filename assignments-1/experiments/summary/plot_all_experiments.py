@@ -48,6 +48,8 @@ GRID = "#e6e6e6"
 REFERENCE = "#8a8a8a"
 HIGHLIGHT = "#257de0"
 
+OWN_FIGURE_TAG_PREFIXES = ("p2-", "p3-", "p4-", "p5-", "p6-")
+
 # Friendly panel titles per tag; unknown tags fall back to the tag itself.
 GROUP_TITLES = {
     "lr-tuning-v1": "Learning rate (bs 64, linear)",
@@ -69,6 +71,7 @@ GROUP_TITLES = {
     "c-schedule-warmup-v1": "(c) Schedule x warmup (cosine, 3%)",
     "c-extra-knobs-v1": "(c) WSD decay, Adam beta2, grad clipping",
     "quiz-check-v1": "Quiz check: bs 128, lr 1e-3 (p. 6 option B)",
+    "quiz-medium-v1": "Quiz medium: lr 9e-3, wd 1.0 (p. 7)",
 }
 
 DEFAULTS = TrainConfig()
@@ -208,7 +211,12 @@ def all_tags(writer: str) -> list[str]:
     root = Path(TrainConfig().tensorboard_dir)
     tags = set()
     for meta_path in root.glob(f"*/{TensorBoardWriter.META_FILENAME}"):
-        tags.update(json.loads(meta_path.read_text()).get("tags", []))
+        run_tags = json.loads(meta_path.read_text()).get("tags", [])
+        # p2-p6 runs (scaling ladder, seeds, perturbations, ...) have their own figures. Skip all
+        # of such a run's tags, so secondary labels like "standard" don't become P1 panels.
+        if any(tag.startswith(OWN_FIGURE_TAG_PREFIXES) for tag in run_tags):
+            continue
+        tags.update(run_tags)
     known = [tag for tag in GROUP_TITLES if tag in tags]
     return known + sorted(tags - set(known))
 

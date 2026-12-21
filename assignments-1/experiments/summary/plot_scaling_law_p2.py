@@ -294,8 +294,10 @@ def panel_qk_cost(ax, rows):
             continue
         series(ax, color_key, compute([d for d, _ in pts]), [g for _, g in pts], label)
         for d, gap in pts:
-            ax.annotate(f"{gap:+.3f}", (compute(d), gap), xytext=(0, 8), textcoords="offset points",
-                        ha="center", fontsize=8, color=TEXT)
+            # At d4 the two gaps nearly coincide: put the lr 3e-3 label below its point.
+            below = d == 4 and label == "at lr 3e-3"
+            ax.annotate(f"{gap:+.3f}", (compute(d), gap), xytext=(0, -14 if below else 8),
+                        textcoords="offset points", ha="center", fontsize=8, color=TEXT)
         print(f"  {label}: " + ", ".join(f"d{d} {g:+.3f}" for d, g in pts))
     ax.set_yscale("log")
     ax.set_ylim(0.005, 3)
@@ -310,9 +312,89 @@ def panel_qk_cost(ax, rows):
              "Log scale, so a 0.01 gap and a 1.0 gap both show.")
 
 
+# Ordinal dropout levels: one hue, light -> dark (sequential, not categorical).
+DROPOUT_SHADES = {0.0: "#6aabf1", 0.2: "#257de0", 0.4: "#0f4a96"}
+EPOCHS_Y_MAX = 4.0  # 64 epochs without dropout (val 9.87) is drawn off-scale
+
+
+def epochs_grid(rows):
+    """{(epochs, dropout): row} at d8, from every series that shares the 614M-token d8 recipe."""
+    grid = {}
+    for key in ("baseline", "dropout 0.2", "c1 repeated data", "c5 repeated data + dropout 0.2", "c8 epochs x dropout"):
+        for r in rows.get(key, []):
+            if r["depth"] == 8 and r["tokens_trained"] == 614_400_000:
+                grid[(float(r["num_epochs"]), float(r["dropout"]))] = r
+    return grid
+
+
+def panel_epochs_dropout(ax, rows):
+    grid = epochs_grid(rows)
+    print("\nJ. epochs x dropout (d8, 614M tokens)")
+    for dropout, color in DROPOUT_SHADES.items():
+        pts = sorted((e, r["val_loss"]) for (e, d), r in grid.items() if d == dropout)
+        if not pts:
+            continue
+        on = [(e, v) for e, v in pts if v < EPOCHS_Y_MAX]
+        off = [(e, v) for e, v in pts if v >= EPOCHS_Y_MAX]
+        ax.plot([e for e, _ in on], [v for _, v in on], color=color, linewidth=1.8, zorder=2)
+        ax.scatter([e for e, _ in on], [v for _, v in on], s=45, color=color, edgecolor="white",
+                   linewidth=1.5, zorder=3, label=f"dropout {dropout:g}")
+        offset = {0.0: (8, -12), 0.2: (8, 6), 0.4: (8, 0)}[dropout]
+        for e, v in on:
+            ax.annotate(f"{v:.2f}", (e, v), xytext=offset, textcoords="offset points", fontsize=8,
+                        color=TEXT, ha="right" if offset[0] < 0 else "left")
+        for e, v in off:  # off-scale: arrow at the top edge, joined by a dotted line
+            top = EPOCHS_Y_MAX - 0.02
+            ax.plot([on[-1][0], e], [on[-1][1], top], color=color, linewidth=1.4, linestyle=(0, (1, 2)), zorder=2)
+            ax.annotate(f"{v:.2f} (off scale)", (e, top), xytext=(-10, -14), textcoords="offset points",
+                        ha="right", fontsize=8, color=TEXT,
+                        arrowprops=dict(arrowstyle="->", color=color, linewidth=1.4))
+        print(f"  dropout {dropout:g}: " + ", ".join(f"{e:g} ep {v:.3f}" for e, v in pts))
+    ax.set_xscale("log", base=4)
+    ax.set_xticks([1, 4, 16, 64])
+    ax.xaxis.set_major_formatter(mticker.FuncFormatter(
+        lambda v, _: f"{v:g} ep\n{614 / v:.3g}M unique"))
+    ax.xaxis.set_minor_locator(mticker.NullLocator())
+    ax.set_xlim(0.8, 110)
+    ax.set_ylim(2.85, EPOCHS_Y_MAX)
+    ax.set_xlabel("Epochs over the unique data (614M tokens trained in every run)", fontsize=9, color=TEXT_MUTED)
+    ax.set_ylabel("Final validation loss (d8)", fontsize=9, color=TEXT_MUTED)
+    ax.legend(frameon=False, fontsize=8.5, loc="upper left")
+    title(ax, "J. Epochs × dropout: the best dropout rises with repetition")
+    note(ax, "Best dropout: 0 at 1 and 4 epochs, 0.2 at 16, 0.4 at 64.\n"
+             "64 epochs without dropout memorizes (train 0.26, val 9.87).")
+
+
+def panel_epochs_gap(ax, rows):
+    grid = epochs_grid(rows)
+    for dropout, color in DROPOUT_SHADES.items():
+        pts = sorted((e, r["val_loss"] - r["train_loss"]) for (e, d), r in grid.items() if d == dropout)
+        if not pts:
+            continue
+        ax.plot([e for e, _ in pts], [g for _, g in pts], color=color, linewidth=1.8, zorder=2)
+        ax.scatter([e for e, _ in pts], [g for _, g in pts], s=45, color=color, edgecolor="white",
+                   linewidth=1.5, zorder=3, label=f"dropout {dropout:g}")
+    ax.set_yscale("symlog", linthresh=0.1)
+    ax.set_yticks([-0.05, 0, 0.05, 0.1, 1, 10])
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.yaxis.set_minor_locator(mticker.NullLocator())
+    ax.axhline(0, color=GRID, linewidth=1.2, zorder=1)
+    ax.set_xscale("log", base=4)
+    ax.set_xticks([1, 4, 16, 64])
+    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g} ep"))
+    ax.xaxis.set_minor_locator(mticker.NullLocator())
+    ax.set_xlim(0.8, 110)
+    ax.set_xlabel("Epochs over the unique data", fontsize=9, color=TEXT_MUTED)
+    ax.set_ylabel("Val − train loss (linear below 0.1, log above)", fontsize=9, color=TEXT_MUTED)
+    ax.legend(frameon=False, fontsize=8.5, loc="upper left")
+    title(ax, "K. Overfitting gap vs repetition")
+    note(ax, "Dropout runs measure train loss with dropout on, so their gap reads low.\n"
+             "Without dropout the gap explodes from 0.03 (1 ep) to 9.6 (64 ep).")
+
+
 def main() -> None:
     rows = load()
-    fig, axes = plt.subplots(3, 3, figsize=(20, 18))
+    fig, axes = plt.subplots(4, 3, figsize=(20, 24))
     fig.subplots_adjust(wspace=0.28, hspace=0.6)
     panel_extrapolation(axes[0, 0], rows)
     panel_width_lr(axes[0, 1], rows)
@@ -323,6 +405,9 @@ def main() -> None:
     panel_repeat_dropout(axes[2, 0], rows)
     panel_qk_norm(axes[2, 1], rows)
     panel_qk_cost(axes[2, 2], rows)
+    panel_epochs_dropout(axes[3, 0], rows)
+    panel_epochs_gap(axes[3, 1], rows)
+    axes[3, 2].axis("off")
     for ax in axes.flat:
         style_axes(ax)
     PLOT_DIR.mkdir(parents=True, exist_ok=True)

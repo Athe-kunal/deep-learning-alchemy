@@ -2,6 +2,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
+import numpy as np
 import torch
 from torch.nn import DataParallel
 from torch.nn import functional as F
@@ -70,6 +71,8 @@ class TrainConfig:
     tie_word_embeddings: bool = False
     deterministic: bool = False
     perturb_one_token: bool = False
+    # P4(a): change one whole training sequence (see PERTURB_DATA_MODES). None = off.
+    perturb_data: str | None = None
     # Experiment tracking backend: "tensorboard", "wandb", "none", or an import
     # path "module:WriterSubclass". See writers.py.
     writer: str = "tensorboard"
@@ -166,6 +169,8 @@ def training_run_name(config):
         run_name += "-deterministic"
     if config.perturb_one_token != TrainConfig.perturb_one_token:
         run_name += "-perturb1tok"
+    if config.perturb_data is not None:
+        run_name += f"-data-{config.perturb_data}"
     if config.data_seed != TrainConfig.data_seed:
         if config.data_seed is None:
             run_name += "-dsnone"
@@ -322,6 +327,10 @@ def checked_train_config(config):
             "perturb_one_token must be bool, got "
             f"{type(config.perturb_one_token).__name__}."
         )
+    if config.perturb_data is not None and config.perturb_data not in PERTURB_DATA_MODES:
+        raise ValueError(
+            f"perturb_data must be None or one of {PERTURB_DATA_MODES}, got {config.perturb_data!r}."
+        )
     if config.deterministic and config.model_seed is None:
         raise ValueError("deterministic=True requires model_seed to be set.")
     if config.model_builder_kwargs is None:
@@ -381,6 +390,56 @@ def load_train_and_val_datasets(config):
     return train_dataset, {"val": val_dataset}
 
 
+# P4(a) single-sequence changes. Every mode keeps the row count, so the step count
+# and batch shapes match the reference run.
+#   delete_first:  drop row 0; later rows move up one, a held-out row fills the end.
+#                  Every batch swaps one sequence with its neighbour batch.
+#   insert_first:  insert a held-out row in front; later rows move down one and the
+#                  last row falls off.
+#   replace_first: overwrite row 0 with a held-out row; nothing else moves.
+PERTURB_DATA_MODES = ("delete_first", "insert_first", "replace_first")
+
+
+class PerturbedRows:
+    """Row view of a PreprocessedTokenDataset prefix with one sequence changed.
+
+    `dataset` must hold num_rows + 1 rows; the last one is the held-out sequence,
+    which the reference run never sees.
+    """
+
+    def __init__(self, dataset, mode, num_rows):
+        self.tokens = dataset.tokens
+        self.num_rows = num_rows
+        if len(dataset) <= self.num_rows:
+            raise ValueError("perturb_data needs one cached row beyond the training prefix.")
+        self.held_out = self.num_rows
+        self.offset = {"delete_first": 1, "insert_first": -1, "replace_first": 0}[mode]
+        self.mode = mode
+
+    def __len__(self):
+        return self.num_rows
+
+    def _row_ids(self, ids):
+        ids = ids + self.offset
+        outside = (ids < 0) | (ids >= self.num_rows)
+        if self.mode == "replace_first":
+            outside |= ids == 0
+        ids[outside] = self.held_out
+        return ids
+
+    def __getitem__(self, idx):
+        if isinstance(idx, slice):
+            start, stop, step = idx.indices(self.num_rows)
+            ids = np.arange(start, stop, step)
+        else:
+            if idx < 0:
+                idx += self.num_rows
+            if not 0 <= idx < self.num_rows:
+                raise IndexError(idx)
+            return {"input_ids": self.tokens[int(self._row_ids(np.array([idx]))[0])]}
+        return {"input_ids": self.tokens[self._row_ids(ids)]}
+
+
 def select_train_sequences(train_dataset, config):
     available_train_sequences = len(train_dataset)
     if available_train_sequences <= 0:
@@ -407,13 +466,22 @@ def train(config):
     )
 
     train_dataset, val_dataset = load_train_and_val_datasets(config)
-    train_dataset = select_train_sequences(train_dataset, config)
+    if config.perturb_data is not None:
+        # One extra row to serve as the held-out sequence. The data-seed shuffle is
+        # a global permutation, so the first num_train_sequences rows are unchanged.
+        train_dataset = select_train_sequences(
+            train_dataset, replace(config, num_train_sequences=config.num_train_sequences + 1)
+        )
+    else:
+        train_dataset = select_train_sequences(train_dataset, config)
     if config.data_seed is not None:
         train_dataset = train_dataset.shuffle(seed=config.data_seed)
     if config.perturb_one_token:
         first_input_ids = train_dataset[0]["input_ids"]
         assert int(first_input_ids[100]) != 17
         first_input_ids[100] = 17
+    if config.perturb_data is not None:
+        train_dataset = PerturbedRows(train_dataset, config.perturb_data, config.num_train_sequences)
     effective_train_sequences = len(train_dataset)
     seq_len = len(train_dataset[0]["input_ids"])
     train_tokens = effective_train_sequences * seq_len

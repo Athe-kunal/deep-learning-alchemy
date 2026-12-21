@@ -41,6 +41,16 @@ c6 no qk-norm lr 3e-3,5,0.003,64,1.0,0.0,False,614400000,3.1751,3.1453,model-d5-
 c6 no qk-norm lr 3e-3,6,0.003,64,1.0,0.0,False,614400000,3.0836,3.0529,model-d6-lr0.003-tok614M-noqknorm-p2-c6-no-qknorm-lr3e-3-v1
 c6 no qk-norm lr 3e-3,7,0.003,64,1.0,0.0,False,614400000,3.0021,2.9719,model-d7-lr0.003-tok614M-noqknorm-p2-c6-no-qknorm-lr3e-3-v1
 c6 no qk-norm lr 3e-3,8,0.003,64,1.0,0.0,False,614400000,2.9497,2.9206,model-d8-lr0.003-tok614M-noqknorm-p2-c6-no-qknorm-lr3e-3-v1
+c7 qk-norm lr 1e-2,4,0.01,64,1.0,0.0,True,614400000,3.2877,3.2575,model-d4-lr0.01-tok614M-p2-c7-qknorm-lr1e-2-v1
+c7 qk-norm lr 1e-2,5,0.01,64,1.0,0.0,True,614400000,3.1525,3.1227,model-d5-lr0.01-tok614M-p2-c7-qknorm-lr1e-2-v1
+c7 qk-norm lr 1e-2,6,0.01,64,1.0,0.0,True,614400000,3.0662,3.0345,model-d6-lr0.01-tok614M-p2-c7-qknorm-lr1e-2-v1
+c7 qk-norm lr 1e-2,7,0.01,64,1.0,0.0,True,614400000,2.9976,2.9681,model-d7-lr0.01-tok614M-p2-c7-qknorm-lr1e-2-v1
+c8 epochs x dropout,8,0.003,64,16.0,0.4,True,614400000,3.2724,3.2641,model-d8-lr0.003-epochs16.0-tok38.4M-dropout0.4-p2-c8-epochs-dropout-v1
+c8 epochs x dropout,8,0.003,64,4.0,0.2,True,614400000,3.072,3.1021,model-d8-lr0.003-epochs4.0-tok154M-dropout0.2-p2-c8-epochs-dropout-v1
+c8 epochs x dropout,8,0.003,64,4.0,0.0,True,614400000,2.9654,2.8332,model-d8-lr0.003-epochs4.0-tok154M-p2-c8-epochs-dropout-v1
+c8 epochs x dropout,8,0.003,64,64.0,0.2,True,614400000,3.7957,2.4475,model-d8-lr0.003-epochs64.0-tok9.6M-dropout0.2-p2-c8-epochs-dropout-v1
+c8 epochs x dropout,8,0.003,64,64.0,0.4,True,614400000,3.4913,3.0178,model-d8-lr0.003-epochs64.0-tok9.6M-dropout0.4-p2-c8-epochs-dropout-v1
+c8 epochs x dropout,8,0.003,64,64.0,0.0,True,614400000,9.8701,0.2645,model-d8-lr0.003-epochs64.0-tok9.6M-p2-c8-epochs-dropout-v1
 constant,4,0.003,64,1.0,0.0,True,614400000,3.415,3.3866,model-d4-lr0.003-tok614M-constant
 constant,5,0.003,64,1.0,0.0,True,614400000,3.2955,3.2644,model-d5-lr0.003-tok614M-constant
 constant,6,0.003,64,1.0,0.0,True,614400000,3.2144,3.1812,model-d6-lr0.003-tok614M-constant

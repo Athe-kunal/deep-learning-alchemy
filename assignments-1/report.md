@@ -629,3 +629,210 @@ Figure: `plots/scaling_law_p2.png`, panels F–I. Predictions are scored in `pre
 
 - **Dropout fixes the broken law on repeated data.** With dropout, loss falls with depth again, while c1's best depth was d5. Dropout costs loss when there is little overfitting (d4) and pays off once c1's val − train gap is above about 0.4 (d6+). This is the setting where dropout belongs. On single-epoch data (panel E), it only ever cost loss.
 - **QK-norm alone is a small effect at lr 3e-3:** 0.01–0.03 at every depth, with no instability. c2's collapse needs both no QK-norm and a high lr. QK-norm stops the attention logits from growing, and they grow faster with a higher lr and a wider model. c7 (QK-norm at lr 1e-2, d4–d7) completes the 2×2.
+
+## Run-to-run variation (P3), amplification (P4), epochs × dropout (2026-12-19)
+
+- **Figures:**
+  - `plots/variation_amplification.png` (P3, P4)
+  - `plots/scaling_law_p2.png`, panels J–K (epochs × dropout)
+- **Numbers:**
+  - `results/p3_p4.csv`
+  - `results/p2_scaling_law.csv`
+- **Runs:** all on d8, default recipe; P3/P4 runs are deterministic.
+
+### Determinism
+
+Two identical deterministic runs (`deterministic-reference-1`, `-2`) match **exactly**: zero difference in train and val loss at every step. Any difference below comes from the one thing that was changed.
+
+### Weight initialization (P3)
+
+| Init seed | 42 | 1 | 2 | 3 | SD |
+|---|---|---|---|---|---|
+| Final val loss | 2.9272 | 2.9240 | 2.9309 | 2.9281 | **0.0028** |
+
+- Early in training, seeds differ by up to 0.03. By the end they settle within ±0.004.
+- **Two single runs that differ by less than ~0.005 cannot be told apart.** This applies to several earlier comparisons:
+  - b1 width-scaled LR (≤0.006)
+  - c6 at d4 (+0.011)
+  - the top of the P1 ranking: the best five runs span only 0.007
+- Data order and the P3 quiz: see "Seed spread" below. Hardware variation is still unmeasured (needs a different GPU type).
+
+### Amplification of tiny perturbations (P4)
+
+Every run is identical to reference-1 except for one perturbation.
+
+| Perturbation | Final val − reference |
+|---|---|
+| 1 token changed (of 614M), at load | −0.00044 |
+| weight noise 1e-6 × RMS at step 1000 | −0.00035 |
+| weight noise 1e-4 × RMS at step 1000 | −0.00031 |
+| weight noise 1e-2 × RMS at step 1000 | −0.00023 |
+| weight noise 1e-4 × RMS at step 4000 | −0.00001 |
+| weight noise 1e-4 × RMS at step 8000 | −0.00001 |
+| weight noise 1e-4 × RMS at step 100 *(added 2026-12-19)* | −0.00033 |
+| weight noise 1e-4 × RMS at step 6000 *(added)* | −0.00002 |
+| weight noise 1e-2 × RMS at step 8000 *(added)* | +0.00003 |
+
+- **The size of the kick does not matter.**
+  - Even a 1e-6 relative kick changes the next step's loss by ~1e-4, the same as a 1e-2 kick. Most likely, any change flips bf16 roundings throughout the network at once.
+  - The gap then grows to a ~1e-3 plateau in train loss by about 1,000 steps later.
+  - Any perturbation, however small, ends up as a full "different run" at that point.
+- **Timing matters.**
+  - A kick at step 4000 or 8000 plateaus 10–20× lower.
+  - Its final gap is ~25× smaller than a kick at step 1000.
+  - Later kicks meet a smaller LR (linear decay) and have fewer steps left to grow.
+- **The amplified gap is still ~10× below the init-seed SD.** A single changed token sets the run on a different path. That path ends within ~0.0004 of the original, while a different init lands up to 0.007 away. Chaos makes runs differ, but how far they end up apart depends on where they started.
+
+### Epochs × dropout (d8, 614M training tokens in every run)
+
+| Epochs (unique tokens) | dropout 0 | dropout 0.2 | dropout 0.4 |
+|---|---|---|---|
+| 1 (614M) | **2.926** | 3.062 | — |
+| 4 (154M) | **2.965** | 3.072 | — |
+| 16 (38M) | 3.519 | **3.151** | 3.272 |
+| 64 (9.6M) | 9.870 | 3.796 | **3.491** |
+
+- **The best dropout rate rises with repetition:**
+  - 0 at 1 and 4 epochs
+  - 0.2 at 16 epochs
+  - at least 0.4 at 64 epochs (0.4 was the highest tested, so the optimum may be higher)
+- 4 epochs costs only +0.04 vs fresh data, and dropout still hurts there. Moderate repetition is nearly free.
+- 64 epochs without dropout memorizes the data: train loss 0.26, val loss 9.87.
+
+### Quiz P1 medium (lr 9e-3, wd 1.0)
+
+| Run | Schedule | Warmup | Final val loss |
+|---|---|---|---|
+| C | linear | 10% | **3.058** |
+| B | wsd0.2 | 20% | 3.209 |
+| A | wsd0.2 | 0% | 3.358 |
+
+- Ranking: C < B < A, as predicted.
+- With no warmup, A spikes repeatedly early in training.
+- Even C is +0.13 behind the default recipe, because wd 1.0 at lr 9e-3 is far too strong (lr × wd × steps ≈ 84).
+
+## Seed spread (P3 quiz), loss-curve quiz (P5), QK-norm × lr (c7), activation statistics (P6) (2026-12-19, second batch)
+
+- **Figures:**
+  - `plots/seed_spread.png` (P3)
+  - `plots/variation_amplification.png`, now with data-order runs and P4 kicks at steps 100, 6000, and 8000 (1e-2)
+  - `plots/loss_curve_quiz.png` (P5)
+  - `plots/scaling_law_p2.png`, panels H–I (c7)
+  - `plots/p6_stats.png` (P6)
+- **Numbers:** `results/p3_seed_spread.csv`, `results/p3_p4.csv`, `results/p2_scaling_law.csv`
+- 44 runs on GPUs 1–3, about 9.5 h.
+
+### Seed spread (P3)
+
+| Group | What varies | n | SD of final val loss | ÷ standard |
+|---|---|---|---|---|
+| init only (deterministic) | model seed | 4 | 0.0028 | 1.01 |
+| data only (deterministic) | data order | 4 | 0.0014 | 0.50 |
+| standard recipe | both seeds, normal kernels | 10 | 0.0028 | 1.00 |
+| lr 0.009 | both seeds, normal kernels | 10 | **0.0059** | **2.10** |
+| batch size 16 | both seeds, normal kernels | 10 | 0.0034 | 1.21 |
+
+- **Init dominates.** Data order alone spreads the final loss about half as much as the init seed. Every run sees the same tokens once, so the order mostly averages out.
+- **Sources add as variances, so the biggest one dominates.** Varying everything gives the same SD as init alone: √(0.0028² + 0.0014²) = 0.0031 is only 11% more, below what 10 seeds can resolve (±25%).
+- **Quiz answer: lr 0.009 roughly doubles the spread; bs 16 does not.**
+  - A high LR amplifies differences, the same mechanism as in P4 where kicks grew more under a high LR. The lr 0.009 spread stays about 2× the standard one through the whole second half of training.
+  - bs 16 takes 4× more steps, but each one is a smaller, noisier move whose noise averages out. More steps does not mean more divergence.
+  - 2.10× sits right on the threshold, so "lr ≫ batch size" is solid but "more than double" is not decisive at n = 10.
+- **Updated noise floor:** SD ≈ 0.003 for the default recipe, ≈ 0.006 at lr 0.009. A single-run gap needs to be above ~2√2·SD ≈ 0.008 (default) to be trusted.
+
+### P4 additions
+
+- A 1e-4 kick at step 100 ends like one at step 1000 (−0.00033 vs −0.00031). Its train-loss gap plateaus higher (~2e-3), because the LR is at its peak right after warmup.
+- Kicks at steps 4000, 6000, and 8000 all end at |gap| ≤ 3e-5.
+- **At step 8000, a 1e-2 kick is no worse than a 1e-4 kick** (+0.00003 vs −0.00001). It spikes higher right after the kick, then settles to the same plateau. Size does not matter late either; only timing does.
+
+### Loss-curve quiz (P5)
+
+| Option | Final val | Gap vs standard |
+|---|---|---|
+| A standard d8 | 2.9261 | — |
+| B batch size 256 | 3.0169 | +0.091 |
+| C lr 3e-4 (10× too low) | 3.1473 | +0.221 |
+| D lr 9e-3 (3× too high) | 2.9485 | +0.022 |
+
+- D starts above A, then closes the gap during the LR decay. 3× too high costs 10× less than 10× too low.
+- B looks *best* per step early on (each step sees 4× more tokens), but it gets only 2,343 steps, so it ends behind. Reading curves by step instead of by token is misleading across batch sizes.
+
+### QK-norm × learning rate, completed (c7)
+
+| Depth | d4 | d5 | d6 | d7 | d8 |
+|---|---|---|---|---|---|
+| QK-norm, lr 3e-3 (baseline) | 3.291 | 3.154 | 3.057 | 2.985 | 2.926 |
+| no QK-norm, lr 3e-3 (c6) | 3.302 | 3.175 | 3.084 | 3.002 | 2.950 |
+| QK-norm, lr 1e-2 (c7) | 3.288 | 3.152 | 3.066 | 2.998 | 2.950 |
+| no QK-norm, lr 1e-2 (c2) | 3.300 | 3.259 | 3.815 | 3.987 | 4.165 |
+
+- With QK-norm, lr 1e-2 is safe at every depth. It matches the baseline at d4–d5 and falls slightly behind from d6 (+0.024 at d8).
+- Each change alone costs at most ~0.03. Together they cost up to **+1.2**. The blow-up in c2 is an interaction: QK-norm is what makes a high LR safe in deeper models.
+
+### Activation, gradient, and parameter statistics (P6)
+
+Default run (start → middle → end of training):
+
+- **Block-output activations grow with depth**, about 4–5× from layer 1 to layer 8 at every point. They grow ~15× from init to mid-training, then shrink ~40% during the LR decay (weight decay pulls the weights back).
+- **mlp.down_proj gradients** are 6.5× larger in layer 1 than in layer 8 at init. After training starts they are flat across layers (~1–3e-5), except layer 3, which stays ~1.7× higher.
+- **mlp.down_proj weights** start equal at every layer (0.023), grow ~4× by mid-training, then shrink ~12% by the end. Deeper layers end slightly larger.
+
+Moving the global statistics (P6c):
+
+| Run | Final val | Act. RMS (end) | Grad RMS (end) | Param RMS (end) |
+|---|---|---|---|---|
+| default (wd 0.1, warmup 1%, clip 1.0) | 2.926 | 2.58 | 2.3e-5 | 0.089 |
+| weight decay 0 | 2.950 | **7.29** | **1.3e-5** | **0.163** |
+| warmup 30% | 2.919 | 2.68 | 2.1e-5 | 0.093 |
+| grad clip 0.1 | 2.926 | 2.60 | 2.2e-5 | 0.089 |
+
+- **Weight decay controls the scale.** Without it, the parameters end 1.8× larger, activations 2.8× larger, gradients ~half, and the loss is +0.024 worse.
+- **Warmup only delays growth.** Parameters and activations rise more slowly, then end at about the default values. The final loss is 0.007 better, which is only ~2.5 SD and should not be trusted from one run.
+- **Clipping at 0.1 changes nothing.** Adam divides each update by a running gradient magnitude, so scaling the whole gradient down mostly cancels out. Clipping only matters for single outlier steps.
+
+
+## Loss-curve micro-structure and shape (P5 b, c) (2026-12-20)
+
+- **Figure:** `plots/loss_smoothness.png`. **Numbers:** `results/p5_smoothness.csv` (134 finished d8 runs).
+- **Script:** `experiments/summary/plot_loss_smoothness.py`. No new runs.
+- Two kinds of step-to-step noise, separated by comparing runs that saw **the same batches**:
+  - *sampling noise*: SD of the train loss around its 51-step moving average (steps 40–60%).
+  - *optimizer noise*: SD of the de-trended difference to a reference run on the same batches (bs 64, data order 42, lr 3e-3). Batch difficulty cancels in the difference.
+
+### (b) What makes the curve smooth or noisy
+
+- **The wiggles are the batches, not the optimizer.** Two runs on the same data order have 99.3–99.6% correlated wiggles, even at 10× different learning rates. A different data order: r ≈ 0.
+- **Batch size sets the visible noise, ∝ 1/√B:**
+
+  | Batch size | 16 | 64 | 128 | 256 | 512 |
+  |---|---|---|---|---|---|
+  | Sampling noise (median) | 0.078 | 0.039 | 0.027 | 0.020 | 0.014 |
+
+  This is pure averaging: 4× more sequences per step halves the noise. At bs 64, every LR, schedule, warmup and weight-decay setting gives 0.039–0.040. (At bs 1024 the healthy run, lr 1.2e-2, gives 0.012, near the line's 0.010. The lr 3e-3 run, 586 steps and still falling steeply, reads 0.024 because the moving average can't follow its curve.)
+- **The optimizer's own noise is about 10× smaller and depends on the LR** (bs 64, mid-training):
+  - Floor (same recipe, independent run): **0.0031**. Since that includes both runs' noise, one run contributes ~0.002.
+  - lr 1e-3: 0.0034 · 3e-3: 0.0031 · 1e-2: 0.0042 · 3e-2: **0.0070**.
+  - Weight decay acts like a higher effective LR: at lr 3e-3, wd 0.4 → 0.0040, wd 1.0 → 0.0062.
+  - Grad clip 0.1, β2 0.9/0.99, wd 0 and removing QK-norm at lr 3e-3: no change.
+- **LR decay smooths the curve.** In the last 15% of training, constant LR is at 0.0057 and linear decay at 0.0025. wsd 0.2 stays noisy (~0.004) until its decay starts at 80%, then drops. The noise follows the *current* LR.
+- So, to the question "is batch size the only knob?": it is the only knob for what you *see*. LR (and LR × wd) controls a second, 10× smaller layer that becomes visible only once batch difficulty is subtracted, or as spikes.
+
+### (c) Past runs that changed the shape
+
+Spikes were counted as steps where the loss is > 0.1 above the same-batch reference: 68 of 76 comparable runs have none.
+
+| Run | Spikes | Shape |
+|---|---|---|
+| lr 9e-3, wd 1.0, **no warmup**, wsd (quiz medium A) | 480 | Repeated spikes for the whole stable phase; recovers only during the decay. |
+| lr 1e-2, **no QK-norm** (c2) | 104 | Slow, noisy descent that stalls around 4.5 and ends at 4.1. |
+| lr 1e-2, wd 0.3 | 9 | Occasional spikes. |
+| lr 3e-2 (two repeats; warmup 3%; no clip) | 1–7 | A noisy, slow middle; catches up during the decay. |
+| lr 3e-3, **constant** | 0 | No spikes, but a plateau: it never gets the end-of-training drop and ends 0.17 higher. |
+
+- **Mental model:**
+  - Healthy: a fast early drop, then a straight decline on a log-token axis, then a visible extra drop in the last ~20% as the LR decays.
+  - Too-high effective LR (LR, LR × wd, no warmup, no QK-norm): spikes, each followed by a slow recovery. Clipping does not prevent them, because Adam rescales clipped gradients anyway.
+  - Too-low LR: smooth but slow, still falling steeply at the end.
+  - No decay: smooth, but flattens out early.
+- Every spiky run has peak lr ≥ 9e-3. Warmup and QK-norm are what keep a high LR stable (see c7 and P1(b)).

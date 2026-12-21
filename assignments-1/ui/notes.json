@@ -1,0 +1,5 @@
+{
+ "p1-easy:0": [
+  "higher batch size -> smoother gradients -> can afford higher learning rate"
+ ]
+}
