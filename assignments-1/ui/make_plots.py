@@ -727,9 +727,291 @@ def p6_global():
     save(f, "p6_global.png")
 
 
+# ---------------------------------------------------------------- 2-D landscapes (Step-law style)
+SEQ_BLUE = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
+DIV = ["#1757ac", "#338ced", "#9dc8f7", "#efefef", "#f5a3a3", "#ec4647", "#b3261e"]  # better ← 0 → worse
+STEPS = 9375
+
+
+def tick(v):
+    """1e-3, 3e-3, 0.1 …: compact labels for log-spaced hyperparameters."""
+    if isinstance(v, str):
+        return v
+    if v >= 10:
+        return f"{v:.0f}"
+    return f"{v:.0e}".replace("e-0", "e-") if v < 0.01 else f"{v:.2g}"
+
+
+def heatmap(pts, rows, cols, name, heading, xlabel, ylabel, best="row", rel=None, vmax=0.09,
+            row_labels=None, col_labels=None, w=7.8, h=4.2):
+    """Measured cells only (no interpolation). pts: {(row, col): loss}.
+    Colour = loss − best run (sequential), or with rel=(row→reference col) loss − that row's reference run
+    (diverging). best = 'row' | 'col' | None: orange box on the best cell of each row/column."""
+    from matplotlib.colors import LinearSegmentedColormap, PowerNorm, TwoSlopeNorm
+    lo = min(pts.values())
+    grid = np.full((len(rows), len(cols)), np.nan)
+    for (r, c), v in pts.items():
+        grid[rows.index(r), cols.index(c)] = v - (pts[(r, rel)] if rel is not None else lo)
+    f, ax = plt.subplots(figsize=(w, h))
+    ax.set_facecolor("#f4f4f4")
+    if rel is None:
+        cmap, norm = LinearSegmentedColormap.from_list("seq", SEQ_BLUE), PowerNorm(0.5, vmin=0, vmax=vmax)
+    else:
+        cmap, norm = LinearSegmentedColormap.from_list("div", DIV), TwoSlopeNorm(0, -vmax, vmax)
+    im = ax.pcolormesh(np.arange(len(cols) + 1) - 0.5, np.arange(len(rows) + 1) - 0.5,
+                       np.ma.masked_invalid(np.clip(grid, -vmax, vmax)), cmap=cmap, norm=norm,
+                       edgecolors="white", linewidth=2)
+    ax.invert_yaxis()
+    winners = set()
+    groups = rows if best == "row" else cols if best == "col" else []
+    for g in groups:
+        cells = {k: v for k, v in pts.items() if k[0 if best == "row" else 1] == g}
+        if len(cells) > 1:
+            winners.add(min(cells, key=cells.get))
+    for i, r in enumerate(rows):
+        for j, c in enumerate(cols):
+            if (r, c) not in pts:
+                ax.text(j, i, "not run", ha="center", va="center", fontsize=7.5, color="#b0b0b0")
+                continue
+            v, g = pts[(r, c)], grid[i, j]
+            dark = abs(norm(np.clip(g, -vmax, vmax)) - (0.5 if rel is not None else 0)) > (0.32 if rel is not None else 0.55)
+            label = f"{v:.3f}" + (f"\n({g:+.3f})" if rel is not None and c != rel else "")
+            ax.text(j, i, label, ha="center", va="center", fontsize=9 if rel is None else 8.5,
+                    color="white" if dark else TEXT, fontweight="bold" if (r, c) in winners else None)
+            if (r, c) in winners:
+                ax.add_patch(plt.Rectangle((j - 0.44, i - 0.42), 0.88, 0.84, fill=False, ec=ORANGE, lw=2.2, zorder=5))
+    ax.set_xticks(range(len(cols)), col_labels or [tick(c) for c in cols])
+    ax.set_yticks(range(len(rows)), row_labels or [tick(r) for r in rows])
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    ax.tick_params(which="both", length=0)
+    cb = f.colorbar(im, ax=ax, fraction=0.04, pad=0.02, extend="max" if rel is None else "both")
+    if rel is None:
+        ticks = [0]
+        for t in (0.005, 0.01, 0.02, 0.04, 0.06, 0.09, 0.15, 0.25, 0.4, 0.6, 1.0):
+            if t <= vmax and norm(t) - norm(ticks[-1]) > 0.09 and vmax - t > 0 and norm(vmax) - norm(t) > 0.06:
+                ticks.append(t)
+        cb.set_ticks(ticks + [vmax])
+        cb.set_label("final val loss − best run", fontsize=9)
+    else:
+        cb.set_label(f"final val loss − the row's {tick(rel)} run", fontsize=9)
+    cb.outline.set_visible(False)
+    box = {"row": " (orange box = best per row)", "col": " (orange box = best per column)"}.get(best, "")
+    title(ax, heading + box)
+    save(f, name)
+
+
+def contour(pts, name, heading, xlabel, ylabel, xlim, ylim, xticks, yticks, ridge_label, names, diag=None,
+            label_dx=0.025):
+    """Quadratic surface fitted in (log x, log y) to pts {(x, y): loss}; measured runs on top.
+    ridge = the best y for each x on the fitted surface. diag: [(c, text)] lines x·y = c."""
+    keys = list(pts)
+    x = np.log10([k[0] for k in keys])
+    y = np.log10([k[1] for k in keys])
+    z = np.array([pts[k] for k in keys])
+    A = np.c_[np.ones_like(x), x, y, x * x, y * y, x * y]
+    coef, *_ = np.linalg.lstsq(A, z, rcond=None)
+    resid = z - A @ coef
+    lx, ly = np.log10(xlim), np.log10(ylim)
+    gx, gy = np.meshgrid(np.linspace(*lx, 220), np.linspace(*ly, 220))
+    surf = lambda X, Y: coef[0] + coef[1] * X + coef[2] * Y + coef[3] * X ** 2 + coef[4] * Y ** 2 + coef[5] * X * Y
+    gz = surf(gx, gy)
+    H = np.array([[2 * coef[3], coef[5]], [coef[5], 2 * coef[4]]])
+    ox, oy = np.linalg.solve(H, -coef[1:3])
+    bowl = np.all(np.linalg.eigvalsh(H) > 0) and lx[0] <= ox <= lx[1] and ly[0] <= oy <= ly[1]
+    zmin = surf(ox, oy) if bowl else gz.min()  # no interior minimum: contour levels from the window's lowest point
+    f, ax = plt.subplots(figsize=(7.8, 4.6))
+    style_axes(ax)
+    levels = [-1, 0.006, 0.015, 0.03, 0.05, 0.08, 0.12, 9]
+    ax.contourf(gx, gy, gz - zmin, levels=levels, colors=SEQ_BLUE)
+    cs = ax.contour(gx, gy, gz - zmin, levels=levels[1:-1], colors="white", linewidths=0.8)
+    ax.clabel(cs, fmt=lambda v: f"+{v:.3f}", fontsize=7.5, colors=[TEXT] * 3 + ["white"] * 3)
+    rx = np.linspace(*lx, 50)  # ridge: d/dy = 0  ->  y = -(c2 + c5 x) / (2 c4)
+    if bowl:
+        ax.plot(rx, -(coef[2] + coef[5] * rx) / (2 * coef[4]), color=ORANGE, lw=1.6, ls="-", zorder=3,
+                label=ridge_label)
+    for c, text in diag or []:  # x · y = c  ->  log y = log c − log x
+        xs = np.array(lx)
+        ax.plot(xs, np.log10(c) - xs, color=TEXT_MUTED, ls="--", lw=1)
+        xl = min(max(np.log10(c) - ly[1] + 0.02, lx[0] + 0.02), lx[1] - 0.9 * (lx[1] - lx[0]) / 2)
+        ax.text(xl + 0.02, np.log10(c) - xl, text, fontsize=7.5, color=TEXT, ha="left", va="top",
+                bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.8))
+    ax.scatter(x, y, s=30, color="white", edgecolor=TEXT, lw=0.8, zorder=4)
+    span = lx[1] - lx[0]
+    flip = 1
+    for xi, yi, zi in sorted(zip(x, y, z)):
+        crowded = any(abs(yj - yi) < 1e-9 and 0 < abs(xj - xi) < 0.16 * span for xj, yj in zip(x, y))
+        kw = dict(fontsize=7.5, color=TEXT, zorder=5, bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none",
+                                                                 alpha=0.75))
+        if crowded:  # neighbours too close for a side label: alternate above / below
+            dy = 0.035 * (ly[1] - ly[0]) * flip
+            ax.text(xi, yi + dy, f"{zi:.3f}", ha="center", va="bottom" if flip > 0 else "top", **kw)
+            flip = -flip
+        else:
+            ax.text(xi + label_dx, yi, f"{zi:.3f}", ha="left", va="center", **kw)
+    if bowl:
+        ax.scatter([ox], [oy], marker="*", s=200, color=ORANGE, edgecolor="white", lw=1, zorder=3.5,
+                   label=f"fitted optimum: {names[0]} {tick(10 ** ox)}, {names[1]} {tick(10 ** oy)} ({zmin:.3f})")
+    ax.set_xlim(*lx)
+    ax.set_ylim(*ly)
+    ax.set_xticks(np.log10(xticks), [tick(t) for t in xticks])
+    ax.set_yticks(np.log10(yticks), [tick(t) for t in yticks])
+    ax.minorticks_off()
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    if bowl:
+        ax.legend(frameon=False, fontsize=8.5, loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=2)
+    else:
+        heading += " (no minimum inside the grid)"
+    title(ax, f"{heading}\nfitted quadratic in log–log, {len(z)} runs, residual SD {resid.std():.3f}")
+    save(f, name)
+    print(f"  {name}: bowl={bowl} optimum {10 ** ox:.3g}, {10 ** oy:.3g} -> {zmin:.4f}; max |resid| {abs(resid).max():.4f}")
+
+
+# lr × weight decay: batch 64, linear decay, 1% warmup
+LR_WD_RUNS = {
+    (1e-3, 0.033): "lr0.001-tok614M-wd0.033-b-lr-wd-v1", (1e-3, 0.1): "lr0.001-tok614M-lr-tuning-v1",
+    (1e-3, 0.3): "lr0.001-tok614M-wd0.3-b-lr-wd-v1",
+    (3e-3, 0.01): "lr0.003-tok614M-wd0.01-a-sweeps-v1", (3e-3, 0.033): "lr0.003-tok614M-wd0.033-a-sweeps-v1",
+    (3e-3, 0.1): "lr0.003-tok614M-lr-tuning-v1", (3e-3, 0.2): "lr0.003-tok614M-wd0.2-weight-decay-learning-rate-v1",
+    (3e-3, 0.3): "lr0.003-tok614M-wd0.3-weight-decay-learning-rate-v1",
+    (3e-3, 0.4): "lr0.003-tok614M-wd0.4-weight-decay-learning-rate-v1", (3e-3, 1.0): "lr0.003-tok614M-wd1.0-a-sweeps-v1",
+    (1e-2, 0.033): "lr0.01-tok614M-wd0.033-b-lr-wd-v1", (1e-2, 0.1): "lr0.01-tok614M-lr-tuning-v1",
+    (1e-2, 0.3): "lr0.01-tok614M-wd0.3-b-lr-wd-v1",
+    (3e-2, 0.1): "lr0.03-tok614M-lr-tuning-v1",
+}
+
+
+def p1_lr_wd_heatmap():
+    pts = finals(LR_WD_RUNS)
+    heatmap(pts, [1e-3, 3e-3, 1e-2, 3e-2], [0.01, 0.033, 0.1, 0.2, 0.3, 0.4, 1.0], "p1_lr_wd_heatmap.png",
+            "lr × weight decay, batch 64", "weight decay", "peak learning rate")
+
+
+def p1_lr_wd_contour():
+    pts = {k: v for k, v in finals(LR_WD_RUNS).items() if k[0] <= 1e-2}  # lr 3e-2 has one wd only
+    contour(pts, "p1_lr_wd_contour.png", "Loss surface over lr × weight decay, batch 64",
+            "peak learning rate", "weight decay", (7e-4, 1.4e-2), (0.008, 1.25), [1e-3, 3e-3, 1e-2],
+            [0.01, 0.033, 0.1, 0.2, 0.3, 1.0], "best wd for each lr (fitted)", ("lr", "wd"),
+            diag=[(c / STEPS, f"lr·wd·steps = {c}") for c in (1, 3, 10)])
+
+
+# lr × batch size: fixed 614M tokens (bigger batch = fewer steps), ~93 warmup steps where the run allowed it
+LR_BS_RUNS = {
+    **{(float(lr), 64): f"lr{lr}-tok614M-lr-tuning-v1" for lr in ("0.0003", "0.001", "0.003", "0.01", "0.03")},
+    (1e-3, 128): "lr0.001-bs128-tok614M-quiz-check-v1", (3e-3, 128): "lr0.003-bs128-tok614M-batch-size-tuning-v1",
+    **{(float(lr), 128): f"lr{lr}-bs128-tok614M-warmup0.0198-batch-size-128-lr-tuning-v1"
+       for lr in ("0.004", "0.005", "0.006", "0.01", "0.03", "0.1")},
+    (6e-3, 256): "lr0.006-bs256-tok614M-warmup0.0397-batch-size-128-lr-tuning-v1",
+    (1e-2, 256): "lr0.01-bs256-tok614M-warmup0.0397-b-lr-bs-v1",
+    (3e-2, 256): "lr0.03-bs256-tok614M-warmup0.0397-batch-size--lr-tuning-v1",
+    (6e-3, 512): "lr0.006-bs512-tok614M-warmup0.0794-b-lr-bs-v1", (1e-2, 512): "lr0.01-bs512-tok614M-warmup0.0794-b-lr-bs-v1",
+    (3e-2, 512): "lr0.03-bs512-tok614M-warmup0.0794-batch-size--lr-tuning-v1",
+}
+
+
+def p1_lr_bs_heatmap():
+    pts = {(bs, lr): v for (lr, bs), v in finals(LR_BS_RUNS).items()}
+    lrs = [3e-4, 1e-3, 3e-3, 4e-3, 5e-3, 6e-3, 1e-2, 3e-2, 1e-1]
+    heatmap(pts, [64, 128, 256, 512], lrs, "p1_lr_bs_heatmap.png",
+            "lr × batch size, 614M tokens", "peak learning rate", "batch size (steps)", vmax=0.3,
+            row_labels=["64 (9,375)", "128 (4,688)", "256 (2,344)", "512 (1,172)"], w=8.6)
+
+
+def p1_lr_bs_contour():
+    pts = {k: v for k, v in finals(LR_BS_RUNS).items() if 1e-3 <= k[0] <= 3e-2}
+    contour(pts, "p1_lr_bs_contour.png", "Loss surface over lr × batch size, 614M tokens",
+            "peak learning rate", "batch size", (8e-4, 3.8e-2), (55, 600), [1e-3, 3e-3, 6e-3, 1e-2, 3e-2],
+            [64, 128, 256, 512], "best batch for each lr (fitted)", ("lr", "batch"))
+
+
+# lr × warmup: batch 64, linear decay
+LR_WU_RUNS = {
+    (3e-3, 0.001): "lr0.003-tok614M-warmup0.001-a-sweeps-v1", (3e-3, 0.0033): "lr0.003-tok614M-warmup0.0033-a-sweeps-v1",
+    (3e-3, 0.01): "lr0.003-tok614M-lr-tuning-v1", (3e-3, 0.03): "lr0.003-tok614M-warmup0.03-a-sweeps-v1",
+    (3e-3, 0.09): "lr0.003-tok614M-warmup0.09-a-sweeps-v1", (3e-3, 0.3): "lr0.003-tok614M-warmup0.3-p6-stats-v1",
+    (1e-2, 0.01): "lr0.01-tok614M-lr-tuning-v1", (1e-2, 0.03): "lr0.01-tok614M-warmup0.03-b-lr-warmup-v1",
+    (1e-2, 0.09): "lr0.01-tok614M-warmup0.09-b-lr-warmup-v1",
+    (3e-2, 0.01): "lr0.03-tok614M-lr-tuning-v1", (3e-2, 0.03): "lr0.03-tok614M-warmup0.03-b-lr-warmup-v1",
+    (3e-2, 0.09): "lr0.03-tok614M-warmup0.09-b-lr-warmup-v1",
+}
+
+
+def p1_lr_warmup_heatmap():
+    wus = [0.001, 0.0033, 0.01, 0.03, 0.09, 0.3]
+    heatmap(finals(LR_WU_RUNS), [3e-3, 1e-2, 3e-2], wus, "p1_lr_warmup_heatmap.png",
+            "lr × warmup, batch 64", "warmup (share of 9,375 steps)", "peak learning rate", vmax=0.09,
+            col_labels=[f"{w * 100:g}%\n({round(w * STEPS)})" for w in wus])
+
+
+def p1_lr_warmup_contour():
+    pts = {k: v for k, v in finals(LR_WU_RUNS).items() if k[1] >= 0.01}  # the cliff below 1% is not quadratic
+    contour(pts, "p1_lr_warmup_contour.png", "Loss surface over lr × warmup (≥ 1%), batch 64",
+            "peak learning rate", "warmup", (2.4e-3, 3.8e-2), (0.008, 0.38), [3e-3, 1e-2, 3e-2],
+            [0.01, 0.03, 0.09, 0.3], "best warmup for each lr (fitted)", ("lr", "warmup"))
+
+
+# schedules (lr 3e-3 column uses the original tuning runs)
+SCHED = ["linear", "cosine", "wsd0.2", "constant"]
+
+
+def p1_sched_lr_heatmap():
+    pattern = {"linear": "{lr}-tok614M-lr-tuning-v1", "cosine": "{lr}-tok614M-cos-c-schedule-lr-v1",
+               "wsd0.2": "{lr}-tok614M-wsd0.2-c-schedule-lr-v1", "constant": "{lr}-tok614M-constant-c-schedule-lr-v1"}
+    at3 = {"linear": "lr0.003-tok614M-lr-tuning-v1", "cosine": "lr0.003-tok614M-cos-lr-scheduler-tuning-v1",
+           "wsd0.2": "lr0.003-tok614M-wsd0.2-lr-scheduler-tuning-v1",
+           "constant": "lr0.003-tok614M-constant-constant-lr-warmup-v1"}
+    runs = {}
+    for s in SCHED:
+        runs.update({(s, 1e-3): pattern[s].format(lr="lr0.001"), (s, 3e-3): at3[s],
+                     (s, 1e-2): pattern[s].format(lr="lr0.01")})
+    heatmap(finals(runs), SCHED, [1e-3, 3e-3, 1e-2], "p1_sched_lr_heatmap.png", "schedule × lr, batch 64",
+            "peak learning rate", "schedule", best="col", vmax=0.3, w=6.6, h=3.8)
+
+
+def p1_sched_wd_heatmap():
+    runs = {("linear", 0.033): "lr0.003-tok614M-wd0.033-a-sweeps-v1", ("linear", 0.1): "lr0.003-tok614M-lr-tuning-v1",
+            ("linear", 0.2): "lr0.003-tok614M-wd0.2-weight-decay-learning-rate-v1",
+            ("linear", 0.3): "lr0.003-tok614M-wd0.3-weight-decay-learning-rate-v1",
+            ("wsd0.2", 0.033): "lr0.003-tok614M-wd0.033-wsd0.2-c-schedule-wd-v1",
+            ("wsd0.2", 0.1): "lr0.003-tok614M-wsd0.2-lr-scheduler-tuning-v1",
+            ("wsd0.2", 0.3): "lr0.003-tok614M-wd0.3-wsd0.2-c-schedule-wd-v1",
+            ("constant", 0.033): "lr0.003-tok614M-wd0.033-constant-c-schedule-wd-v1",
+            ("constant", 0.1): "lr0.003-tok614M-constant-constant-lr-warmup-v1",
+            ("constant", 0.3): "lr0.003-tok614M-wd0.3-constant-c-schedule-wd-v1"}
+    heatmap(finals(runs), ["linear", "wsd0.2", "constant"], [0.033, 0.1, 0.2, 0.3], "p1_sched_wd_heatmap.png",
+            "schedule × weight decay, lr 3e-3", "weight decay", "schedule", rel=0.1, vmax=0.13, w=6.8, h=3.4)
+
+
+def p1_bs_wd_heatmap():
+    runs = {**{("64", wd): r for (lr, wd), r in LR_WD_RUNS.items() if lr == 3e-3},
+            ("256", 0.1): "lr0.006-bs256-tok614M-warmup0.0397-batch-size-128-lr-tuning-v1",
+            ("256", 0.2): "lr0.006-bs256-tok614M-wd0.2-warmup0.0397-b-bs-wd-v1",
+            ("256", 0.4): "lr0.006-bs256-tok614M-wd0.4-warmup0.0397-b-bs-wd-v1"}
+    heatmap(finals(runs), ["64", "256"], [0.01, 0.033, 0.1, 0.2, 0.3, 0.4, 1.0], "p1_bs_wd_heatmap.png",
+            "batch × weight decay, each batch at its own best lr", "weight decay", "batch size",
+            row_labels=["64 · lr 3e-3", "256 · lr 6e-3"], vmax=0.06, h=2.9)
+
+
+def p2_c8_heatmap():
+    pts = {(0.0, 1): 2.9256, (0.0, 4): 2.9654, (0.0, 16): 3.5189, (0.0, 64): 9.8701,
+           (0.2, 1): 3.062, (0.2, 4): 3.072, (0.2, 16): 3.1514, (0.2, 64): 3.7957,
+           (0.4, 16): 3.2724, (0.4, 64): 3.4913}
+    heatmap(pts, [0.0, 0.2, 0.4], [1, 4, 16, 64], "p2c_c8_heatmap.png", "d8: epochs of repeated data × dropout",
+            "epochs over the unique data (unique tokens)", "dropout", best="col", vmax=1.0,
+            col_labels=["1 (614M)", "4 (154M)", "16 (38M)", "64 (9.6M)"], row_labels=["0", "0.2", "0.4"],
+            w=6.8, h=3.4)
+
+
+LANDSCAPES = [p1_lr_wd_heatmap, p1_lr_wd_contour, p1_lr_bs_heatmap, p1_lr_bs_contour, p1_lr_warmup_heatmap,
+              p1_lr_warmup_contour, p1_sched_lr_heatmap, p1_sched_wd_heatmap, p1_bs_wd_heatmap, p2_c8_heatmap]
+
+
 NEW_PLOTS = [recipe_rms, recipe_constant, recipe_bs128, p1a_sweeps, p1b_lr_bs, p1b_lr_wd, p1b_lr_warmup,
              p1c_sched_lr, p1c_sched_wd, p1c_wsd, p2b_data, p5_noise_bs, p5_opt_noise, p5_spikes, p6_layers,
-             p6_global]
+             p6_global, *LANDSCAPES]
 
 
 def main():

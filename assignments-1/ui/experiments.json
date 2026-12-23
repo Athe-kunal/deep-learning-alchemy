@@ -67,7 +67,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "As the peak lr rises from 1e-4 to 3e-2, what happens to the **activation RMS** and **gradient RMS** at the end of training?",
     "options": [
      {
@@ -100,7 +99,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "The first constant-lr run (also missing warmup, because of the bug) ended **+0.255** behind linear decay. Rerun with 1% warmup: how much of the gap is left?",
     "options": [
      {
@@ -128,7 +126,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "At **batch 128** (half the steps), which peak lr is best?",
     "options": [
      {
@@ -154,7 +151,8 @@
     ],
     "note": "4e-3 **2.935**, 5e-3 2.936, 6e-3 2.939: the optimum is flat and the top three are within noise, so this supports the √batch rule for Adam without proving it. With the re-tuned lr, batch 128 is only +0.009 behind batch 64.",
     "plots": [
-     "recipe_bs128.png"
+     "recipe_bs128.png",
+     "p1_lr_bs_heatmap.png"
     ]
    }
   ],
@@ -186,7 +184,6 @@
    {
     "format": "rank",
     "sep": ">",
-    "ref": "no prediction written before the run",
     "text": "Rank the four knobs by **how much the final loss moves** over their sweep (biggest effect first).",
     "options": [
      {
@@ -227,7 +224,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "What shape does the **warmup** sweep have?",
     "options": [
      {
@@ -248,12 +244,14 @@
      "b"
     ],
     "note": "0.1% (9 steps) costs **+0.07**, 0.33% +0.015, then 1%, 3% and 9% are within 0.005. Warmup is a minimum to clear, not something to tune.",
-    "resultDetail": "| warmup | 0.1% | 0.33% | 1% | 3% | 9% |\n|---|---|---|---|---|---|\n| final val | 2.997 | 2.941 | 2.926 | 2.927 | **2.922** |"
+    "resultDetail": "| warmup | 0.1% | 0.33% | 1% | 3% | 9% |\n|---|---|---|---|---|---|\n| final val | 2.997 | 2.941 | 2.926 | 2.927 | **2.922** |",
+    "plots": [
+     "p1_lr_warmup_heatmap.png"
+    ]
    },
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Which **weight decay** is best?",
     "options": [
      {
@@ -277,8 +275,12 @@
     "result": [
      "c"
     ],
-    "note": "wd 0.2 **2.918**, 0.3 2.920 vs 2.926 at 0.1: about 3 seed SDs, so probably real but small. The default is close to optimal.",
-    "resultDetail": "| wd | 0.01 | 0.033 | 0.1 | 0.2 | 0.3 | 0.4 | 1.0 |\n|---|---|---|---|---|---|---|---|\n| final val | 2.947 | 2.940 | 2.926 | **2.918** | 2.920 | 2.924 | 2.962 |"
+    "note": "wd 0.2 **2.918**, 0.3 2.920 vs 2.926 at 0.1: about 3 seed SDs, so probably real but small. The default is close to optimal. On the lr × wd surface the valley runs **diagonally**, along lr·wd ≈ constant: raise the lr and the best wd falls. The fitted bowl puts the optimum at lr 3.2e-3, wd 0.10 (2.920). The measured wd 0.2 run is 0.002 better, which is within noise.",
+    "resultDetail": "| wd | 0.01 | 0.033 | 0.1 | 0.2 | 0.3 | 0.4 | 1.0 |\n|---|---|---|---|---|---|---|---|\n| final val | 2.947 | 2.940 | 2.926 | **2.918** | 2.920 | 2.924 | 2.962 |",
+    "plots": [
+     "p1_lr_wd_heatmap.png",
+     "p1_lr_wd_contour.png"
+    ]
    }
   ],
   "whyShort": "Fill the missing ×3 steps on weight decay and warmup, so all four knobs have ~5 points around the default."
@@ -327,7 +329,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Best peak lr at **batch 256** (4× the default batch, ~93 warmup steps)?",
     "options": [
      {
@@ -351,15 +352,16 @@
     "result": [
      "b"
     ],
-    "note": "6e-3 **2.962**, 1e-2 2.990, 3e-2 3.074. The best lr follows √batch through batch 256 (64: 3e-3, 128: 4e-3, 256: 6e-3). The gap that re-tuning can't close grows fast: +0.008 (128), +0.035 (256), +0.094 (512).",
+    "note": "6e-3 **2.962**, 1e-2 2.990, 3e-2 3.074. The best lr follows √batch through batch 256 (64: 3e-3, 128: 4e-3, 256: 6e-3). The gap that re-tuning can't close grows fast: +0.008 (128), +0.035 (256), +0.094 (512). The fitted lr × batch bowl has its minimum near **batch 64–70, lr 5e-3**. Its residual SD (0.021) is well above the noise, so read it as a shape, not a precise optimum: larger batches lose because the token budget is fixed.",
     "plots": [
-     "p1b_lr_bs.png"
+     "p1b_lr_bs.png",
+     "p1_lr_bs_heatmap.png",
+     "p1_lr_bs_contour.png"
     ]
    },
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "As the lr goes from 1e-3 to 1e-2, the **best weight decay**…",
     "options": [
      {
@@ -381,13 +383,14 @@
     ],
     "note": "Best wd: 0.3 at 1e-3, 0.2 at 3e-3, 0.1 at 1e-2. `1/(lr·wd)` is AdamW's memory in steps; the best runs keep **lr × wd × steps ≈ 3–10**. And wd can rescue a bad lr: lr 1e-3 + wd 0.3 (2.949) matches lr 1e-2 + wd 0.1.",
     "plots": [
-     "p1b_lr_wd.png"
+     "p1b_lr_wd.png",
+     "p1_lr_wd_heatmap.png",
+     "p1_lr_wd_contour.png"
     ]
    },
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Going from 1% to 9% warmup helps…",
     "options": [
      {
@@ -409,13 +412,14 @@
     ],
     "note": "−0.004 at 3e-3, −0.035 at 1e-2, −0.058 at 3e-2. With 9% warmup the best lr moves up to 1e-2: **2.915**, the best run of Problem 1. The 1% default warmup is what held the optimum at 3e-3.",
     "plots": [
-     "p1b_lr_warmup.png"
+     "p1b_lr_warmup.png",
+     "p1_lr_warmup_heatmap.png",
+     "p1_lr_warmup_contour.png"
     ]
    },
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Batch 256, lr 6e-3: warmup of **1% = 23 steps** vs ~93 steps. What does the shorter warmup cost?",
     "options": [
      {
@@ -440,7 +444,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Batch 256, lr 6e-3: which **weight decay** is best?",
     "options": [
      {
@@ -460,7 +463,10 @@
     "result": [
      "c"
     ],
-    "note": "0.1 2.962, 0.2 2.954, **0.4 2.943** (edge of the grid). Fewer steps → raise wd to keep lr × wd × steps ≈ 5."
+    "note": "0.1 2.962, 0.2 2.954, **0.4 2.943** (edge of the grid). Fewer steps → raise wd to keep lr × wd × steps ≈ 5.",
+    "plots": [
+     "p1_bs_wd_heatmap.png"
+    ]
    }
   ],
   "whyShort": "One hypothesis per pair: √batch lr rule, lr·wd timescale, warmup vs lr, warmup in % vs steps, fewer steps vs wd."
@@ -508,7 +514,6 @@
   "questions": [
    {
     "format": "rank",
-    "ref": "no prediction written before the run",
     "text": "lr 3e-3, batch 64, 1% warmup. Rank the schedules from **lowest (best) to highest** final val loss.",
     "options": [
      {
@@ -541,12 +546,14 @@
      "W": "2.936",
      "K": "3.097"
     },
-    "note": "Everything that decays to zero is within 0.01; constant is 0.17 behind. **Decaying matters a lot, the shape a little.** Linear anneals the longest, which suits a short run."
+    "note": "Everything that decays to zero is within 0.01; constant is 0.17 behind. **Decaying matters a lot, the shape a little.** Linear anneals the longest, which suits a short run.",
+    "plots": [
+     "p1_sched_lr_heatmap.png"
+    ]
    },
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "At **lr 1e-3** (3× too low), which schedule wins?",
     "options": [
      {
@@ -572,13 +579,13 @@
     ],
     "note": "wsd0.2 **2.950**, linear 2.977, cosine 2.983, constant 3.054. A schedule that sits at peak lr longer covers more ground, which helps when the peak is too low and hurts when it is too high (wsd at 1e-2: 2.997). The more time a schedule spends at peak, the lower its best peak lr.",
     "plots": [
-     "p1c_sched_lr.png"
+     "p1c_sched_lr.png",
+     "p1_sched_lr_heatmap.png"
     ]
    },
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "With a **constant** schedule, which weight decay helps relative to 0.1?",
     "options": [
      {
@@ -600,13 +607,13 @@
     ],
     "note": "Constant: 0.033 **3.037**, 0.1 3.097, 0.3 3.226. Linear goes the other way (best at 0.2). With low wd the weights keep growing, and since the effective step is lr/‖W‖, that shrinks the effective lr over time: an **implicit decay**. Constant has no other decay, so it benefits most. Change the schedule → re-tune wd.",
     "plots": [
-     "p1c_sched_wd.png"
+     "p1c_sched_wd.png",
+     "p1_sched_wd_heatmap.png"
     ]
    },
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "WSD with decay over the last 10%, 20% or 40% of training. Which is best?",
     "options": [
      {
@@ -634,7 +641,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Which **extra knob** moved the loss most?",
     "options": [
      {
@@ -939,7 +945,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "**b2:** d8 trained on half the fresh tokens (307M instead of 614M). How much worse is the final loss?",
     "options": [
      {
@@ -1170,7 +1175,8 @@
     "verdict": "—",
     "note": "Best dropout: 0 at 1–4 epochs, 0.2 at 16, 0.4 at 64. 64 epochs without dropout: val **9.87**.",
     "plots": [
-     "p2c_c8.png"
+     "p2c_c8.png",
+     "p2c_c8_heatmap.png"
     ]
    },
    {
@@ -1627,7 +1633,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Constant lr vs linear decay, same peak lr, both with warmup. The constant curve…",
     "options": [
      {
@@ -1655,7 +1660,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Make the batch **4× larger**. The visible step-to-step wiggle of the train loss…",
     "options": [
      {
@@ -1683,7 +1687,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Is batch size the **only** knob for smoothness?",
     "options": [
      {
@@ -1711,7 +1714,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Which past runs had **loss spikes**? (tick all that apply)",
     "options": [
      {
@@ -1864,7 +1866,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Standard d8: across depth (layer 1 → 8), the block-output **activation RMS**…",
     "options": [
      {
@@ -1892,7 +1893,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Over training, the activations…",
     "options": [
      {
@@ -1917,7 +1917,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "Which single change makes the weights (and activations) **much larger**?",
     "options": [
      {
@@ -1946,7 +1945,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "**Warmup 30%** instead of 1%. The statistics change…",
     "options": [
      {
@@ -1971,7 +1969,6 @@
    {
     "format": "choice",
     "pending": true,
-    "ref": "no prediction written before the run",
     "text": "**Grad clip 0.1** (10× tighter than the default 1.0)…",
     "options": [
      {

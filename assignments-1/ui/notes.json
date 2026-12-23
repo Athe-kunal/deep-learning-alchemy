@@ -1,5 +1,35 @@
 {
  "p1-easy:0": [
   "higher batch size -> smoother gradients -> can afford higher learning rate"
+ ],
+ "pick:recipe:0": [
+  "c"
+ ],
+ "pick:recipe:1": [
+  "b"
+ ],
+ "pick:recipe:2": [
+  "b"
+ ],
+ "pick:p1a:2": [
+  "c"
+ ],
+ "pick:p1a:1": [
+  "c"
+ ],
+ "pick:p1b:0": [
+  "b"
+ ],
+ "pick:p1b:1": [
+  "a"
+ ],
+ "pick:p1b:2": [
+  "b"
+ ],
+ "pick:p1b:3": [
+  "a"
+ ],
+ "pick:p1b:4": [
+  "b"
  ]
 }

@@ -282,14 +282,12 @@ function questionCard(page, q, qi, reveal, shownPlots) {
       ["✅", "🟡", "❌"].map(v => `<button data-vkey="${vkey}" data-v="${v}" class="${v === cur ? "sel" : ""}">${v}</button>`).join("") + `</div>`;
   } else if (reveal && q.verdict && q.verdict !== "—") {
     badge = `<div class="badge"><span>${q.verdict}</span>${VERDICT_WORD[q.verdict] || ""}</div>`;
-  } else if (reveal && hasPrediction(q) === false) {
-    badge = `<div class="badge">no prediction</div>`;
   }
   let html = `<div class="card ${reveal ? "result" : ""}"><div class="qhead"><span class="qnum">${label}</span><span class="ref">${ref}</span>${badge}</div>`;
   html += md(q.text);
   html += `<div class="answer">${WIDGETS[q.format](q, reveal)}</div>`;
-  if (!hasPrediction(q)) {
-    html += `<div class="empty-note">${q.pending ? (reveal ? "No option was ticked before revealing." : "Tick your prediction above (click an option), then show the results.") : "No prediction was written down before this run."}</div>`;
+  if (!hasPrediction(q) && q.pending && !reveal) {
+    html += `<div class="empty-note">Tick your prediction above (click an option), then show the results.</div>`;
   }
   if (q.reasoning) html += `<div class="reason"><b>Reasoning:</b> ${inline(q.reasoning)}</div>`;
   if (reveal) {
